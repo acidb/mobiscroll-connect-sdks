@@ -4,7 +4,7 @@ The seven Connect SDKs release independently, so each one keeps its own changelo
 
 | SDK | Changelog | Registry | Latest |
 |-----|-----------|----------|--------|
-| Node.js | [sdks/node/CHANGELOG.md](sdks/node/CHANGELOG.md) | [npm](https://www.npmjs.com/package/@mobiscroll/connect-sdk) | 1.7.0 |
+| Node.js | [sdks/node/CHANGELOG.md](sdks/node/CHANGELOG.md) | [npm](https://www.npmjs.com/package/@mobiscroll/connect-sdk) | 1.7.1 |
 | Python | [sdks/python/CHANGELOG.md](sdks/python/CHANGELOG.md) | [PyPI](https://pypi.org/project/mobiscroll-connect-sdk/) | 1.7.0 |
 | PHP | [sdks/php/CHANGELOG.md](sdks/php/CHANGELOG.md) | [Packagist](https://packagist.org/packages/mobiscroll/connect-php) | 1.7.0 |
 | .NET | [sdks/dotnet/CHANGELOG.md](sdks/dotnet/CHANGELOG.md) | [NuGet](https://www.nuget.org/packages/Mobiscroll.Connect) | 1.7.0 |
@@ -39,7 +39,7 @@ Each SDK entered the monorepo at its own pace, so the early version numbers do n
 | SDK | First release | Versions |
 |-----|---------------|----------|
 | PHP | 2026-04-10 | 1.0.0, 1.0.1, 1.1.0, 1.1.1, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0 |
-| Node.js | 2026-04-22 | 1.0.0, 1.1.0, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0 |
+| Node.js | 2026-04-22 | 1.0.0, 1.1.0, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0, 1.7.1 |
 | .NET | 2026-04-23 | 1.0.0, 1.1.0, 1.1.1, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0 |
 | Python | 2026-04-29 | 1.0.0, 1.0.1, 1.1.0, 1.1.1, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0 |
 | Go | 2026-05-18 | 1.0.0, 1.1.0, 1.2.0, 1.5.0, 1.5.1, 1.6.0, 1.6.1, 1.7.0 |
