@@ -5,12 +5,32 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.mobiscroll.connect.Provider;
+import com.mobiscroll.connect.exceptions.ValidationException;
 
-/** Payload for {@code Events.update}. Includes the event id; other fields are optional patches. */
+/**
+ * Payload for {@code Events.update}. Includes the event id; other fields are optional patches.
+ *
+ * <p>For an occurrence of a recurring series, set {@code recurringEventId} and {@code updateMode}.
+ * {@code updateMode("following")} splits the series at the occurrence, and the returned event is the new
+ * series, with a new ID.
+ *
+ * <p>{@code recurrence} replaces the whole rule of a series, and leaving it unset keeps the rule.
+ * {@code removeRecurrence()} removes it (the request body then has {@code "recurrence":null}), so the series
+ * becomes a single event; {@code build()} throws a {@link ValidationException} when it is combined with a
+ * {@code recurrence}. A returned {@link EventRecurrence} can be sent back as {@code recurrence} with its
+ * {@link EventRecurrence#toRule()}.
+ */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+// The order of the 1.7.x JSON, pinned because "recurrence" is written by a separate method.
+@JsonPropertyOrder({"provider", "calendarId", "eventId", "recurringEventId", "updateMode", "title", "description",
+        "location", "start", "end", "allDay", "attendees", "recurrence", "custom", "availability", "privacy",
+        "status", "conference", "conferenceData"})
 public final class EventUpdateData {
 
     private final Provider provider;
@@ -33,6 +53,7 @@ public final class EventUpdateData {
     /** Conference meeting URL. */
     private final String conference;
     private final EventConferenceData conferenceData;
+    private final boolean removeRecurrence;
 
     private EventUpdateData(Builder b) {
         this.provider = Objects.requireNonNull(b.provider, "provider");
@@ -54,6 +75,11 @@ public final class EventUpdateData {
         this.status = b.status;
         this.conference = b.conference;
         this.conferenceData = b.conferenceData;
+        this.removeRecurrence = b.removeRecurrence;
+        if (b.removeRecurrence && b.recurrence != null) {
+            throw new ValidationException(
+                    "EventUpdateData: removeRecurrence() and recurrence cannot be combined", null);
+        }
     }
 
     @JsonProperty("provider")         public Provider getProvider() { return provider; }
@@ -70,7 +96,10 @@ public final class EventUpdateData {
     @JsonProperty("end")              public OffsetDateTime getEnd() { return end; }
     @JsonProperty("allDay")           public Boolean getAllDay() { return allDay; }
     @JsonProperty("attendees")        public List<String> getAttendees() { return attendees; }
-    @JsonProperty("recurrence")       public RecurrenceRule getRecurrence() { return recurrence; }
+    /** The rule that replaces the series' whole rule; {@code null} keeps it (or see {@link #isRemoveRecurrence()}). */
+    @JsonIgnore                       public RecurrenceRule getRecurrence() { return recurrence; }
+    /** What is written as {@code recurrence}: the rule, JSON {@code null} when removing it, nothing otherwise. */
+    @JsonProperty("recurrence")       private Object recurrenceForJson() { return removeRecurrence ? NullNode.getInstance() : recurrence; }
     @JsonProperty("custom")           public Map<String, Object> getCustom() { return custom; }
     @JsonProperty("availability")     public String getAvailability() { return availability; }
     @JsonProperty("privacy")          public String getPrivacy() { return privacy; }
@@ -79,6 +108,12 @@ public final class EventUpdateData {
     @JsonProperty("conference") public String getConference() { return conference; }
     /** Conference options, e.g. {@code autoGenerate(true)} to create a provider meeting link. */
     @JsonProperty("conferenceData") public EventConferenceData getConferenceData() { return conferenceData; }
+
+    /**
+     * {@code true} when the update removes the recurrence rule of the series, so it becomes a single event;
+     * the request body then has {@code "recurrence":null}. Not a JSON field of its own. Available from version 1.8.0.
+     */
+    @JsonIgnore public boolean isRemoveRecurrence() { return removeRecurrence; }
 
     public static Builder builder() { return new Builder(); }
 
@@ -102,6 +137,7 @@ public final class EventUpdateData {
         private String status;
         private String conference;
         private EventConferenceData conferenceData;
+        private boolean removeRecurrence;
 
         public Builder provider(Provider v)           { this.provider = v; return this; }
         public Builder calendarId(String v)           { this.calendarId = v; return this; }
@@ -123,6 +159,12 @@ public final class EventUpdateData {
         public Builder conference(String v) { this.conference = v; return this; }
         public Builder conferenceData(EventConferenceData v) { this.conferenceData = v; return this; }
 
+        /** Removes the recurrence rule of the series; the same as {@code removeRecurrence(true)}. Available from version 1.8.0. */
+        public Builder removeRecurrence()             { this.removeRecurrence = true; return this; }
+        /** {@code true} removes the recurrence rule of the series ({@code "recurrence":null}); {@code false}, the default, does not. Available from version 1.8.0. */
+        public Builder removeRecurrence(boolean v)    { this.removeRecurrence = v; return this; }
+
+        /** @throws ValidationException when {@code removeRecurrence} is set together with a {@code recurrence} */
         public EventUpdateData build() { return new EventUpdateData(this); }
     }
 }

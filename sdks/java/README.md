@@ -84,6 +84,43 @@ EventsListResponse result = client.events().list(EventListParams.builder()
     .build());
 ```
 
+## Recurring events
+
+Set `recurrence` (a `RecurrenceRule`) to create a series. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `weekStart` and `bySetPos` are available, and `byDay` takes an ordinal in a monthly or yearly rule (`"2TU"`, `"-1FR"`).
+
+```java
+CalendarEvent series = client.events().create(EventCreateData.builder()
+    .provider(Provider.GOOGLE)
+    .calendarId("primary")
+    .title("Review")
+    .start(OffsetDateTime.parse("2027-03-09T10:00:00Z"))
+    .end(OffsetDateTime.parse("2027-03-09T11:00:00Z"))
+    // last weekday of the month
+    .recurrence(RecurrenceRule.builder()
+        .frequency("MONTHLY")
+        .byDay(List.of("MO", "TU", "WE", "TH", "FR"))
+        .bySetPos(List.of(-1))
+        .build())
+    .build());
+
+System.out.println(series.getRecurrence().getExceptions()); // [] until an occurrence is deleted or changed
+```
+
+A series master (from `events().list()` with `singleEvents(false)`, `eventIds` with `singleEvents(false)`, `create()`, `update()` and webhook deliveries) has `getRecurrence()`, an `EventRecurrence` with two read-only values: `getExceptions()`, the original start of every deleted or changed occurrence (a `List<String>` such as `"20270427T080000Z"`, not parsed, empty when there are none), and `isLossy()`, `true` when the rule has a part no field describes. `getFrequency()` is `null` for a rule repeating more often than daily. Occurrences and single events have no recurrence (`getRecurrence()` is `null`); an occurrence's `getRecurringEventId()` names the series.
+
+On `events().update()`, `recurrence` replaces the whole rule, leaving it unset keeps it, and `removeRecurrence()` removes it (the series becomes a single event); the request then has `"recurrence":null`. `removeRecurrence()` together with a `recurrence` makes `build()` throw a `ValidationException` and sends no request. `series.getRecurrence().toRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back. `updateMode("following")` on an occurrence (with `recurringEventId`) splits the series and returns the new series, with a new ID.
+
+```java
+client.events().update(EventUpdateData.builder()
+    .provider(Provider.GOOGLE)
+    .calendarId("primary")
+    .eventId(series.getId())
+    .removeRecurrence()
+    .build());
+```
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws a `ValidationException` whose `getReason()` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
+
 ## Disconnect and revoke
 
 ```java
@@ -128,7 +165,7 @@ client.webhooks().unsubscribeWebhook(WebhookUnsubscribeParams.builder()
     .build());
 ```
 
-`singleEvents(false)` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.getSingleEvents()` is the mode the channel was created with, or `null` when the response does not carry it.
+`singleEvents(false)` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.getSingleEvents()` is the mode the channel was created with, or `null` when the response does not carry it.
 
 ```java
 WebhookSubscribeResponse seriesMode = client.webhooks().subscribeWebhook(WebhookSubscribeParams.builder()
@@ -161,7 +198,7 @@ ResponseEntity<Void> webhook(@RequestBody byte[] body, @RequestHeader Map<String
 }
 ```
 
-Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `getChangeType()`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `verifyWebhook()` converts it to the shape the events endpoints return: `getConference()` is the join URL string (`null` when the object has no non-empty `url`) and `getConferenceData()` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `INVALID_PAYLOAD`.
+Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `getChangeType()`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `verifyWebhook()` converts it to the shape the events endpoints return: `getConference()` is the join URL string (`null` when the object has no non-empty `url`) and `getConferenceData()` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `INVALID_PAYLOAD`. A series master has `getRecurrence()`, as in `events().list()`; a deleted master has none (`null`).
 
 The public keys are fetched from `https://connect.mobiscroll.com/.well-known/webhook-keys` on the first delivery and cached for the whole process (shared by every client instance) as the endpoint's `Cache-Control` allows. If no signature matches, the keys are fetched again (at most once a minute) before the delivery is rejected, so key rotations need no action on your side. `verifyWebhook()` blocks while the keys are fetched.
 
@@ -211,11 +248,13 @@ The SDK throws typed exceptions, all extending `com.mobiscroll.connect.exception
 |---|---|---|
 | 401 / 403 | `AuthenticationException` | — (after refresh+retry has been exhausted) |
 | 404 | `NotFoundException` | — |
-| 400 / 422 | `ValidationException` | `getDetails()` (`JsonNode`) |
+| 400 / 422 | `ValidationException` | `getDetails()` (`JsonNode`), `getReason()` (`String`) |
 | 429 | `RateLimitException` | `getRetryAfter()` (`Integer`, seconds) |
 | 5xx | `ServerException` | `getStatusCode()` |
 | Transport (timeout / DNS / reset) | `NetworkException` | wraps cause |
 | Webhook delivery fails `verifyWebhook()` | `WebhookVerificationException` | `getReason()` |
+
+`ValidationException.getReason()` is the API's error code when the response has one, such as `"recurrence_invalid"` or `"recurrence_unsupported"`, and `null` otherwise.
 
 ## Minimal app
 

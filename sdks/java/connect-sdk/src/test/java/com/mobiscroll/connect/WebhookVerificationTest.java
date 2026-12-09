@@ -468,6 +468,44 @@ class WebhookVerificationTest {
         assertThat(event.getConference()).isNull();
     }
 
+    @Test void aSeriesMasterHasTheRecurrenceAndADeletedMasterHasNone() throws Exception {
+        WebhookEvent master = verifyEvent(
+                "{\"provider\":\"google\",\"id\":\"series123\",\"calendarId\":\"cal\",\"title\":\"Review\","
+                        + "\"changeType\":\"updated\",\"start\":\"2027-03-09T10:00:00.000Z\","
+                        + "\"end\":\"2027-03-09T11:00:00.000Z\",\"recurrence\":{\"frequency\":\"WEEKLY\","
+                        + "\"byDay\":[\"TU\"],\"weekStart\":\"MO\",\"exceptions\":[\"20270316T100000Z\"],"
+                        + "\"lossy\":false}}",
+                "google");
+
+        assertThat(master.getChangeType()).isEqualTo("updated");
+        assertThat(master.getRecurrence()).isNotNull();
+        assertThat(master.getRecurrence().getFrequency()).isEqualTo("WEEKLY");
+        assertThat(master.getRecurrence().getByDay()).containsExactly("TU");
+        assertThat(master.getRecurrence().getWeekStart()).isEqualTo("MO");
+        assertThat(master.getRecurrence().getExceptions()).containsExactly("20270316T100000Z");
+        assertThat(master.getRecurrence().isLossy()).isFalse();
+        assertThat(master.getAdditional()).doesNotContainKey("recurrence");
+
+        WebhookEvent deleted = verifyEvent(
+                "{\"provider\":\"google\",\"id\":\"series123\",\"calendarId\":\"cal\",\"changeType\":\"deleted\"}",
+                "google");
+        assertThat(deleted.getRecurrence()).isNull();
+        assertThat(deleted.getChangeType()).isEqualTo("deleted");
+
+        WebhookEvent occurrence = verifyEvent(eventJson("google", "\"recurringEventId\":\"series123\""), "google");
+        assertThat(occurrence.getRecurrence()).isNull();
+        assertThat(occurrence.getRecurringEventId()).isEqualTo("series123");
+    }
+
+    @Test void aMasterWithAConferenceObjectKeepsTheRecurrenceAndConvertsTheConference() throws Exception {
+        WebhookEvent event = verifyEvent(eventJson("google",
+                "\"conference\":{\"url\":\"https://meet.example/x\",\"provider\":\"google\"},"
+                        + "\"recurrence\":{\"frequency\":\"DAILY\",\"exceptions\":[],\"lossy\":false}"), "google");
+
+        assertThat(event.getConference()).isEqualTo("https://meet.example/x");
+        assertThat(event.getRecurrence().getFrequency()).isEqualTo("DAILY");
+    }
+
     @Test void aWebhookEventIsACalendarEvent() {
         assertThat(com.mobiscroll.connect.models.CalendarEvent.class).isAssignableFrom(WebhookEvent.class);
     }

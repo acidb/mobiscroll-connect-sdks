@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- <!-- Events --> [`events().create()`](https://mobiscroll.com/docs/connect/integration/java-sdk#events-create) and [`events().update()`](https://mobiscroll.com/docs/connect/integration/java-sdk#events-update) accept `weekStart` and `bySetPos` in `recurrence`, and `events().update()` accepts `removeRecurrence()`, which removes the rule of a series.
+- <!-- Events --> Series masters returned by [`events().list()`](https://mobiscroll.com/docs/connect/integration/java-sdk#events-list), `events().create()`, `events().update()` and [`webhooks().verifyWebhook()`](https://mobiscroll.com/docs/connect/integration/java-sdk#webhooks-verify-webhook) have `getRecurrence()`: the rule of the series, the occurrences that were deleted or changed, and whether the rule could be described in full.
+- <!-- Events --> [`ValidationException`](https://mobiscroll.com/docs/connect/integration/java-sdk#error-handling) has `getReason()`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
+
 ## [1.7.0] — 2026-11-24
 
 ### Added

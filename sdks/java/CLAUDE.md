@@ -64,7 +64,7 @@ On 401, `ApiClient.refreshAccessToken()` does a `compareAndSet(null, future)` on
 |---|---|---|
 | 401 / 403 | `AuthenticationException` | — |
 | 404 | `NotFoundException` | — |
-| 400 / 422 | `ValidationException` | `JsonNode details` |
+| 400 / 422 | `ValidationException` | `JsonNode details`, `String getReason()` (the API's `code`, e.g. `recurrence_invalid`; only when a JSON string, else `null`; `getMessage()` unchanged) |
 | 429 | `RateLimitException` | `Integer retryAfter` from `Retry-After` |
 | 5xx | `ServerException` | `int statusCode` |
 | `IOException` / timeout | `NetworkException` | wraps cause |
@@ -109,7 +109,7 @@ cd minimal-app && mvn spring-boot:run          # run the Spring Boot demo
 | `connect-sdk/src/main/java/com/mobiscroll/connect/resources/Webhooks.java` | subscribe / unsubscribe / `verifyWebhook` (converts each event's `conference` object to `conference` = url string and `conferenceData` = REST shape before binding to `WebhookEvent extends CalendarEvent`) |
 | `connect-sdk/src/main/java/com/mobiscroll/connect/WebhookVerifier.java` | `verifyWebhookSignature` (pure Ed25519 `v1a` check, JDK crypto) |
 | `connect-sdk/src/main/java/com/mobiscroll/connect/internal/WebhookKeyStore.java` | Process-wide webhook key cache + test clock hook |
-| `connect-sdk/src/main/java/com/mobiscroll/connect/models/*.java` | Request/response DTOs |
+| `connect-sdk/src/main/java/com/mobiscroll/connect/models/*.java` | Request/response DTOs. `RecurrenceRule` is the input rule; `EventRecurrence` (`CalendarEvent.getRecurrence()`, series masters only; `getExceptions()` strings, `isLossy()`, `toRule()` gives the rule back) is the response; `EventUpdateData.Builder.removeRecurrence()` removes a rule |
 | `connect-sdk/src/main/java/com/mobiscroll/connect/exceptions/*.java` | Exception hierarchy |
 | `connect-sdk/src/main/java/com/mobiscroll/connect/internal/JsonMapperHolder.java` | ObjectMapper singleton |
 | `connect-sdk/src/main/java/com/mobiscroll/connect/internal/QueryStringBuilder.java` | Query string encoding (booleans → strings) |
@@ -119,6 +119,8 @@ cd minimal-app && mvn spring-boot:run          # run the Spring Boot demo
 | `connect-sdk/src/test/java/com/mobiscroll/connect/EventsTest.java` | CRUD + query / JSON body |
 | `connect-sdk/src/test/java/com/mobiscroll/connect/ErrorMappingTest.java` | HTTP status → exception |
 | `connect-sdk/src/test/java/com/mobiscroll/connect/SerializationTest.java` | DTO JSON round-trips |
+| `connect-sdk/src/test/java/com/mobiscroll/connect/RecurrenceTest.java` | Rules to write, `EventRecurrence`, `removeRecurrence`, `getReason()` |
+| `connect-sdk/src/test/java/com/mobiscroll/connect/RecurrenceCompatTest.java` | Golden 1.7.x JSON + old constructors (1.7.x identifiers only) |
 | `connect-sdk/src/test/java/com/mobiscroll/connect/TokenRefreshConcurrencyTest.java` | 10 parallel 401s → exactly one refresh |
 | `connect-sdk/src/test/java/com/mobiscroll/connect/WebhookVerifierTest.java` | Shared signature vectors through the pure check |
 | `connect-sdk/src/test/java/com/mobiscroll/connect/WebhookVerificationTest.java` | `verifyWebhook` key fetching / caching / rotation / pinned key |
@@ -145,5 +147,8 @@ cd minimal-app && mvn spring-boot:run          # run the Spring Boot demo
 - `Auth.generateAuthUrl` derives the host from `ApiClient.getBaseUrl()` — never a hardcoded string.
 - Token-exchange and refresh send both `Authorization: Basic` *and* a `CLIENT_ID` header (parity with .NET / Node / PHP / Python).
 - Webhook verification: the key cache is **per keys URL, process-wide** (static, shared by every client — customers often create a client per request), fetched lazily, refreshed per `Cache-Control`, re-fetched at most once a minute after a failed match, and keeps the last good keys when a fetch fails; concurrent callers share one in-flight fetch. The pinned `webhookPublicKey` is used **only when no fetched keys exist** — merging it in would keep a retired (possibly compromised) key valid. The key fetch uses its own static `OkHttpClient`, never `ApiClient`. Tests reset it with `WebhookKeyStore.reset()` and drive time with `WebhookKeyStore.useClock(...)`.
+- **No breaking changes compared with 1.7.x, constructors included (hard rule for the 1.8.0 release).** Never change or remove a public constructor, method or builder method of a DTO: `RecurrenceRule` (7 and 9 arguments), `CalendarEvent` (21 and 22) and `WebhookEvent` (22 and 23) each keep the old constructor, which delegates to the new one with `null`; `@JsonCreator` sits on the newest. New parameters go last. The JSON written for every 1.7.x input must stay byte-for-byte the same, property order included: `EventUpdateData` pins it with `@JsonPropertyOrder`, and `RecurrenceCompatTest` holds golden strings produced by the 1.7.x code, with the SDK mapper and with a plain `ObjectMapper`. It uses only 1.7.x identifiers, so it must pass on the previous release too.
+- `EventUpdateData.removeRecurrence` is not a JSON field (`@JsonIgnore` on `isRemoveRecurrence()`). `"recurrence":null` is written by a private `@JsonProperty("recurrence")` method that returns Jackson's `NullNode` when it is set, the rule otherwise (`null`, so not written). `build()` throws `ValidationException` when `removeRecurrence` and a `recurrence` are combined, so no request is sent. `CalendarEvent.getRecurrence()` is `@JsonInclude(NON_NULL)` so a caller's plain mapper does not start writing `"recurrence":null`.
+- `EventRecurrence` is immutable (unmodifiable lists), `exceptions` is an empty list when absent and kept as the API's strings, `frequency` is `null` for a rule below a day, and `lossy` is a primitive (`false` when absent).
 - `target/` and `.flattened-pom.xml` are build outputs — never edited directly.
 - Version is sourced from `sdks/java/.mvn/maven.config` (`-Drevision=X.Y.Z`); both parent and child POMs consume `${revision}`. `flatten-maven-plugin` rewrites the published POM so consumers see the resolved version.

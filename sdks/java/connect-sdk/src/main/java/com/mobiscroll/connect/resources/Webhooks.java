@@ -39,15 +39,15 @@ public final class Webhooks {
      * Subscribe to change notifications for a calendar. Pass the calendar's real ID from
      * {@code calendars().list()}; an alias such as {@code primary} creates a duplicate subscription.
      *
-     * <p>{@code singleEvents(false)} creates the channel in series mode: for a Google calendar, a changed
-     * recurring series is delivered as its master event instead of every occurrence. {@code true}
-     * delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes.
-     * When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's
+     * <p>{@code singleEvents(false)} creates the channel in series mode: a changed recurring series is
+     * delivered as its master event, followed by its edited occurrences, instead of every occurrence.
+     * {@code true} delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the
+     * series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's
      * setting applies. The response's {@code getSingleEvents()} is the mode the channel was created with
      * ({@code false} is series mode).
      *
      * <pre>{@code
-     * // Series mode: a changed Google series arrives as its master, not as every occurrence
+     * // Series mode: a changed series arrives as its master and its edited occurrences
      * WebhookSubscribeResponse seriesMode = client.webhooks().subscribeWebhook(WebhookSubscribeParams.builder()
      *     .provider(Provider.GOOGLE)
      *     .calendarId("work@company.com")

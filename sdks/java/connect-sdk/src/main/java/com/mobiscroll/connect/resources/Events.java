@@ -39,6 +39,10 @@ public final class Events {
      * {@code calendarIds}; see {@link EventListParams#getEventIds()}. {@link EventsListResponse#getInfo()}
      * carries the providers that failed and the calendars no connected account can read.
      *
+     * <p>A series master (with {@code singleEvents(false)}) has {@link CalendarEvent#getRecurrence()}: the rule
+     * of the series, the occurrences that were deleted or changed, and whether the rule could be described in
+     * full. Occurrences and single events have none.
+     *
      * <pre>{@code
      * // Fetch two events by id, each as the event itself (a series' master, or an occurrence)
      * EventsListResponse result = client.events().list(EventListParams.builder()
@@ -87,12 +91,33 @@ public final class Events {
                 new TypeReference<EventsListResponse>() {});
     }
 
-    /** Create an event. Uses singular {@code /event} path (matches server contract). */
+    /**
+     * Create an event. Uses singular {@code /event} path (matches server contract).
+     *
+     * <p>Set {@code recurrence} to create a recurring series; the returned event is its master, with
+     * {@link CalendarEvent#getRecurrence()} set. A rule that breaks RFC 5545, or that the calendar provider
+     * cannot store exactly, throws a {@link com.mobiscroll.connect.exceptions.ValidationException} whose
+     * {@code getReason()} is {@code "recurrence_invalid"} or {@code "recurrence_unsupported"}.
+     */
     public CalendarEvent create(EventCreateData data) {
         return api.post("/event", data, new TypeReference<CalendarEvent>() {});
     }
 
-    /** Update an event. Uses singular {@code /event} path (matches server contract). */
+    /**
+     * Update an event. Uses singular {@code /event} path (matches server contract).
+     *
+     * <p>For an occurrence of a recurring series, set {@code recurringEventId} and {@code updateMode}.
+     * {@code updateMode("following")} splits the series at the occurrence, and the returned event is the new
+     * series, with a new ID.
+     *
+     * <p>{@code recurrence} replaces the whole rule of a series, and leaving it unset keeps the rule.
+     * {@code removeRecurrence()} removes it (the request body then has {@code "recurrence":null}), so the
+     * series becomes a single event; {@link EventUpdateData.Builder#build()} throws a
+     * {@link com.mobiscroll.connect.exceptions.ValidationException} when it is combined with a
+     * {@code recurrence}, so no request is sent. A rule the API rejects throws a
+     * {@link com.mobiscroll.connect.exceptions.ValidationException} whose {@code getReason()} is
+     * {@code "recurrence_invalid"} or {@code "recurrence_unsupported"}.
+     */
     public CalendarEvent update(EventUpdateData data) {
         return api.put("/event", data, new TypeReference<CalendarEvent>() {});
     }
