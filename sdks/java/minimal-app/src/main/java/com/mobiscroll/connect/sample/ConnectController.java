@@ -4,15 +4,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.mobiscroll.connect.MobiscrollConnectClient;
+import com.mobiscroll.connect.exceptions.AuthenticationException;
+import com.mobiscroll.connect.exceptions.CalendarPermissionException;
 import com.mobiscroll.connect.exceptions.MobiscrollConnectException;
+import com.mobiscroll.connect.exceptions.NetworkException;
+import com.mobiscroll.connect.exceptions.NotFoundException;
+import com.mobiscroll.connect.exceptions.RateLimitException;
+import com.mobiscroll.connect.exceptions.ServerException;
+import com.mobiscroll.connect.exceptions.ValidationException;
 import com.mobiscroll.connect.models.AuthUrlParams;
+import com.mobiscroll.connect.models.Attendee;
 import com.mobiscroll.connect.models.Calendar;
 import com.mobiscroll.connect.models.CalendarEvent;
 import com.mobiscroll.connect.models.EventCreateData;
 import com.mobiscroll.connect.models.EventDeleteParams;
 import com.mobiscroll.connect.models.EventListParams;
+import com.mobiscroll.connect.models.EventRecurrence;
 import com.mobiscroll.connect.models.EventUpdateData;
 import com.mobiscroll.connect.models.EventsListResponse;
+import com.mobiscroll.connect.models.RecurrenceRule;
 import com.mobiscroll.connect.models.TokenResponse;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,9 +40,14 @@ import org.springframework.web.servlet.view.RedirectView;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @RestController
 public class ConnectController {
@@ -290,7 +305,13 @@ public class ConnectController {
                     .append("<td>").append(Boolean.TRUE.equals(e.getAllDay()) ? "<span style='color:#6b7280;font-size:.8rem'>all day</span>" : "").append("</td>")
                     .append("<td><a href=\"/event-edit?eventId=").append(enc(e.getId()))
                     .append("&amp;calendarId=").append(enc(e.getCalendarId()))
-                    .append("&amp;provider=").append(enc(prov)).append("\">edit</a></td>")
+                    .append("&amp;provider=").append(enc(prov));
+                // An occurrence also passes its series and its start, so the edit page can find it again.
+                if (e.getRecurringEventId() != null && !e.getRecurringEventId().isEmpty()) {
+                    rows.append("&amp;recurringEventId=").append(enc(e.getRecurringEventId()));
+                    if (e.getStart() != null) rows.append("&amp;start=").append(enc(e.getStart().toString()));
+                }
+                rows.append("\">edit</a></td>")
                     .append("</tr>\n");
             }
         } else {
@@ -361,7 +382,10 @@ public class ConnectController {
             HttpServletRequest req, HttpServletResponse res,
             @RequestParam(required = false) String eventId,
             @RequestParam(required = false) String calendarId,
-            @RequestParam(required = false) String provider) {
+            @RequestParam(required = false) String provider,
+            // The series of an occurrence, and the start of the occurrence the events list passed.
+            @RequestParam(required = false) String recurringEventId,
+            @RequestParam(required = false) String start) {
 
         TokenResponse tokens = readTokens(req);
         if (tokens == null) {
@@ -374,9 +398,19 @@ public class ConnectController {
         List<Calendar> calendars = List.of();
         try { calendars = client.calendars().list(); } catch (Exception ignored) {}
 
+        // The event being edited, if one was asked for and can be read; else the form keeps its defaults.
+        EditState st = loadEventForEdit(provider, calendarId, eventId, recurringEventId, start);
+        CalendarEvent evt = st.event;
+
         OffsetDateTime now = OffsetDateTime.now(java.time.ZoneOffset.UTC);
-        String defaultStart = now.toString().substring(0, 16);
-        String defaultEnd   = now.plusHours(1).toString().substring(0, 16);
+        String defaultStart = editTime(evt != null ? evt.getStart() : null, now.toString().substring(0, 16));
+        String defaultEnd   = editTime(evt != null ? evt.getEnd() : null, now.plusHours(1).toString().substring(0, 16));
+        String attendeeLines = "";
+        if (evt != null && evt.getAttendees() != null) {
+            attendeeLines = evt.getAttendees().stream()
+                    .map(Attendee::getEmail).filter(m -> m != null && !m.isEmpty())
+                    .collect(Collectors.joining("\n"));
+        }
 
         // Render all calendars; JS filters by provider on load and on change.
         StringBuilder calOptions = new StringBuilder();
@@ -432,7 +466,7 @@ public class ConnectController {
                 + "    </div>\n"
                 + "    <div class=\"form-group\">\n"
                 + "      <label for=\"recurringEventId\">Recurring Event ID</label>\n"
-                + "      <input type=\"text\" id=\"recurringEventId\" name=\"recurringEventId\" placeholder=\"Only for recurring event instances\">\n"
+                + "      <input type=\"text\" id=\"recurringEventId\" name=\"recurringEventId\" value=\"" + h(st.recurringEventId) + "\" placeholder=\"Only for recurring event instances\">\n"
                 + "      <div class=\"help-text\">Only needed when editing a specific instance of a recurring event</div>\n"
                 + "    </div>\n"
                 + "    <div class=\"form-group\">\n"
@@ -448,19 +482,19 @@ public class ConnectController {
                 + "    <h3 class=\"section-title\">Event Details</h3>\n"
                 + "    <div class=\"form-group\">\n"
                 + "      <label for=\"title\">Title *</label>\n"
-                + "      <input type=\"text\" id=\"title\" name=\"title\" value=\"Weekly Team Meeting\" required>\n"
+                + "      <input type=\"text\" id=\"title\" name=\"title\" value=\"" + h(evt != null ? evt.getTitle() : "Weekly Team Meeting") + "\" required>\n"
                 + "    </div>\n"
                 + "    <div class=\"form-group\">\n"
                 + "      <label for=\"description\">Description</label>\n"
-                + "      <textarea id=\"description\" name=\"description\">Discuss project updates and blockers.</textarea>\n"
+                + "      <textarea id=\"description\" name=\"description\">" + h(evt != null ? evt.getDescription() : "Discuss project updates and blockers.") + "</textarea>\n"
                 + "    </div>\n"
                 + "    <div class=\"form-group\">\n"
                 + "      <label for=\"location\">Location</label>\n"
-                + "      <input type=\"text\" id=\"location\" name=\"location\" placeholder=\"Conference Room A\">\n"
+                + "      <input type=\"text\" id=\"location\" name=\"location\" value=\"" + h(evt != null ? evt.getLocation() : null) + "\" placeholder=\"Conference Room A\">\n"
                 + "    </div>\n"
                 + "    <div class=\"form-group\">\n"
                 + "      <label for=\"attendees\">Attendees</label>\n"
-                + "      <textarea id=\"attendees\" name=\"attendees\" placeholder=\"email1@example.com&#10;email2@example.com\"></textarea>\n"
+                + "      <textarea id=\"attendees\" name=\"attendees\" placeholder=\"email1@example.com&#10;email2@example.com\">" + h(attendeeLines) + "</textarea>\n"
                 + "      <div class=\"help-text\">One email address per line</div>\n"
                 + "    </div>\n"
                 + "  </div>\n"
@@ -468,7 +502,7 @@ public class ConnectController {
                 + "  <div class=\"form-section\">\n"
                 + "    <h3 class=\"section-title\">Date &amp; Time</h3>\n"
                 + "    <div class=\"checkbox-group\" style=\"margin-bottom:.9rem\">\n"
-                + "      <input type=\"checkbox\" id=\"allDay\" name=\"allDay\">\n"
+                + "      <input type=\"checkbox\" id=\"allDay\" name=\"allDay\"" + (evt != null && Boolean.TRUE.equals(evt.getAllDay()) ? " checked" : "") + ">\n"
                 + "      <label for=\"allDay\">All-day event</label>\n"
                 + "    </div>\n"
                 + "    <div class=\"form-row\">\n"
@@ -483,40 +517,7 @@ public class ConnectController {
                 + "    </div>\n"
                 + "  </div>\n"
 
-                + "  <div class=\"form-section\">\n"
-                + "    <div class=\"recurrence-toggle\" onclick=\"toggleRecurrence()\">\n"
-                + "      <input type=\"checkbox\" id=\"recurrenceEnabled\" name=\"recurrenceEnabled\" onclick=\"event.stopPropagation();toggleRecurrence()\">\n"
-                + "      <label for=\"recurrenceEnabled\">Add Recurrence</label>\n"
-                + "    </div>\n"
-                + "    <div id=\"recurrenceContent\" class=\"recurrence-content\">\n"
-                + "      <div class=\"form-row\">\n"
-                + "        <div class=\"form-group\">\n"
-                + "          <label for=\"frequency\">Frequency</label>\n"
-                + "          <select id=\"frequency\" name=\"frequency\">\n"
-                + "            <option value=\"DAILY\">Daily</option>\n"
-                + "            <option value=\"WEEKLY\">Weekly</option>\n"
-                + "            <option value=\"MONTHLY\">Monthly</option>\n"
-                + "            <option value=\"YEARLY\">Yearly</option>\n"
-                + "          </select>\n"
-                + "        </div>\n"
-                + "        <div class=\"form-group\">\n"
-                + "          <label for=\"interval\">Interval</label>\n"
-                + "          <input type=\"number\" id=\"interval\" name=\"interval\" value=\"1\" min=\"1\">\n"
-                + "          <div class=\"help-text\">Repeat every N days/weeks/months</div>\n"
-                + "        </div>\n"
-                + "      </div>\n"
-                + "      <div class=\"form-group\">\n"
-                + "        <label for=\"count\">Count</label>\n"
-                + "        <input type=\"number\" id=\"count\" name=\"count\" value=\"3\" min=\"1\">\n"
-                + "        <div class=\"help-text\">Number of occurrences</div>\n"
-                + "      </div>\n"
-                + "      <div class=\"form-group\">\n"
-                + "        <label for=\"byDay\">By Day</label>\n"
-                + "        <input type=\"text\" id=\"byDay\" name=\"byDay\" value=\"MO,TU,WE,TH,FR,SA,SU\" placeholder=\"MO,TU,WE,TH,FR\">\n"
-                + "        <div class=\"help-text\">Comma-separated: SU,MO,TU,WE,TH,FR,SA</div>\n"
-                + "      </div>\n"
-                + "    </div>\n"
-                + "  </div>\n"
+                + recurrenceSection(st.recurrence, st.recurrenceIsOwn)
 
                 + "  <div class=\"btn-group\">\n"
                 + "    <button type=\"submit\" class=\"btn btn-primary\" id=\"submitBtn\">Create / Update Event</button>\n"
@@ -529,6 +530,186 @@ public class ConnectController {
         return layout("Event Edit", "event-edit", body, true);
     }
 
+    // ── Loading an event into the edit page ──────────────────────────────────
+
+    /**
+     * What the edit page shows besides its defaults. {@code event} is the event being edited (null when none was
+     * asked for or it cannot be read). {@code recurrence} is the rule to show: the event's own for a series master
+     * ({@code recurrenceIsOwn}, so the form sends it back), else the rule of the occurrence's series, shown unticked.
+     * {@code recurringEventId} is the series id the form's Recurring Event ID field starts with.
+     */
+    private static final class EditState {
+        final CalendarEvent event;
+        final EventRecurrence recurrence;
+        final boolean recurrenceIsOwn;
+        final String recurringEventId;
+
+        EditState(CalendarEvent event, EventRecurrence recurrence, boolean recurrenceIsOwn, String recurringEventId) {
+            this.event = event;
+            this.recurrence = recurrence;
+            this.recurrenceIsOwn = recurrenceIsOwn;
+            this.recurringEventId = recurringEventId;
+        }
+    }
+
+    /**
+     * Reads the event being edited and the rule of its series: by id with single events false first (series
+     * masters and single events), then as an occurrence. Whatever cannot be read leaves the old defaults.
+     */
+    private EditState loadEventForEdit(String provider, String calendarId, String eventId,
+                                       String recurringEventId, String occurrenceStart) {
+        CalendarEvent evt = findEvent(provider, calendarId, eventId, false, null, null);
+        if (evt == null) evt = findOccurrence(provider, calendarId, eventId, occurrenceStart);
+        String seriesId = recurringEventId != null ? recurringEventId : "";
+        if (evt != null && evt.getRecurrence() != null) {
+            return new EditState(evt, evt.getRecurrence(), true, seriesId);
+        }
+        if (seriesId.isEmpty() && evt != null && evt.getRecurringEventId() != null) seriesId = evt.getRecurringEventId();
+        CalendarEvent series = findEvent(provider, calendarId, seriesId, false, null, null);
+        return new EditState(evt, series != null ? series.getRecurrence() : null, false, seriesId);
+    }
+
+    /**
+     * An occurrence needs single events true (false returns series masters and single events only), inside a day
+     * either side of the start the events list passed; without a usable start, the API's default window.
+     */
+    private CalendarEvent findOccurrence(String provider, String calendarId, String eventId, String occurrenceStart) {
+        OffsetDateTime around = null;
+        if (occurrenceStart != null && !occurrenceStart.isEmpty()) {
+            try { around = OffsetDateTime.parse(occurrenceStart); } catch (DateTimeParseException ignored) {}
+        }
+        return around == null
+                ? findEvent(provider, calendarId, eventId, true, null, null)
+                : findEvent(provider, calendarId, eventId, true, around.minusDays(1), around.plusDays(1));
+    }
+
+    /** One event by id; null when it is missing or cannot be read. */
+    private CalendarEvent findEvent(String provider, String calendarId, String eventId, boolean singleEvents,
+                                    OffsetDateTime start, OffsetDateTime end) {
+        com.mobiscroll.connect.Provider p = EventApiBody.providerOf(provider);
+        if (p == null || calendarId == null || calendarId.isEmpty() || eventId == null || eventId.isEmpty()) return null;
+        try {
+            EventsListResponse result = client.events().list(EventListParams.builder()
+                    .eventIds(Map.of(p, Map.of(calendarId, List.of(eventId))))
+                    .singleEvents(singleEvents)
+                    .start(start).end(end)
+                    .build());
+            if (result == null || result.getEvents() == null) return null;
+            for (CalendarEvent e : result.getEvents()) {
+                if (eventId.equals(e.getId())) return e;
+            }
+            return null;
+        } catch (MobiscrollConnectException ex) {
+            return null;
+        }
+    }
+
+    private static final DateTimeFormatter EDIT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+
+    /** A {@code datetime-local} value in UTC (the form sends it back with a {@code Z}), or the fallback. */
+    private static String editTime(OffsetDateTime t, String fallback) {
+        return t == null ? fallback : t.withOffsetSameInstant(ZoneOffset.UTC).format(EDIT_TIME);
+    }
+
+    private static String joinInts(List<Integer> v) {
+        return v == null ? "" : v.stream().map(String::valueOf).collect(Collectors.joining(","));
+    }
+
+    private static String selectedAttr(boolean selected) {
+        return selected ? " selected" : "";
+    }
+
+    /**
+     * The recurrence part of the edit form. {@code rec} is null for a new event (the form's defaults).
+     * {@code own} ticks the box and opens the section: only when the rule belongs to the event being edited.
+     */
+    private static String recurrenceSection(EventRecurrence rec, boolean own) {
+        String label = own ? "Recurrence" : rec != null ? "Recurrence (loaded from the series)" : "Add Recurrence";
+        String frequency = rec != null ? rec.getFrequency() : null;
+        String weekStart = rec != null ? rec.getWeekStart() : null;
+        String interval = rec != null && rec.getInterval() != null ? String.valueOf(rec.getInterval()) : "1";
+        String count = rec == null ? "3" : rec.getCount() != null ? String.valueOf(rec.getCount()) : "";
+        String byDay = rec == null ? "MO,TU,WE,TH,FR,SA,SU" : rec.getByDay() != null ? String.join(",", rec.getByDay()) : "";
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("  <div class=\"form-section\">\n")
+          .append("    <div class=\"recurrence-toggle\" onclick=\"toggleRecurrence()\">\n")
+          .append("      <input type=\"checkbox\" id=\"recurrenceEnabled\" name=\"recurrenceEnabled\" onclick=\"event.stopPropagation();toggleRecurrence()\"")
+          .append(own ? " checked" : "").append(">\n")
+          .append("      <label for=\"recurrenceEnabled\">").append(h(label)).append("</label>\n")
+          .append("    </div>\n");
+        if (rec != null && !own) {
+            sb.append("    <div class=\"help-text\">The rule of this occurrence's series. Tick the box to send it, with the mode \"This and following\" or \"All events in series\".</div>\n");
+        }
+        if (rec != null && rec.isLossy()) {
+            sb.append("    <div class=\"help-text\">This rule has parts Connect cannot describe; sending it back is refused. Change it before saving.</div>\n");
+        }
+        sb.append("    <div id=\"recurrenceContent\" class=\"recurrence-content").append(own ? " show" : "").append("\">\n")
+          .append("      <div class=\"form-row\">\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"frequency\">Frequency</label>\n")
+          .append("          <select id=\"frequency\" name=\"frequency\">\n");
+        for (String[] f : new String[][]{{"DAILY", "Daily"}, {"WEEKLY", "Weekly"}, {"MONTHLY", "Monthly"}, {"YEARLY", "Yearly"}}) {
+            sb.append("            <option value=\"").append(f[0]).append("\"").append(selectedAttr(f[0].equals(frequency))).append(">").append(f[1]).append("</option>\n");
+        }
+        sb.append("          </select>\n")
+          .append("        </div>\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"interval\">Interval</label>\n")
+          .append("          <input type=\"number\" id=\"interval\" name=\"interval\" value=\"").append(h(interval)).append("\" min=\"1\">\n")
+          .append("          <div class=\"help-text\">Repeat every N days/weeks/months</div>\n")
+          .append("        </div>\n")
+          .append("      </div>\n")
+          .append("      <div class=\"form-row\">\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"count\">Count</label>\n")
+          .append("          <input type=\"number\" id=\"count\" name=\"count\" value=\"").append(h(count)).append("\" min=\"1\">\n")
+          .append("          <div class=\"help-text\">Number of occurrences (ignored when Until is set)</div>\n")
+          .append("        </div>\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"until\">Until</label>\n")
+          .append("          <input type=\"text\" id=\"until\" name=\"until\" value=\"").append(h(rec != null ? rec.getUntil() : null)).append("\" placeholder=\"20271231T235959Z\">\n")
+          .append("          <div class=\"help-text\">Last possible start: YYYYMMDDTHHMMSSZ (UTC) or YYYYMMDD</div>\n")
+          .append("        </div>\n")
+          .append("      </div>\n")
+          .append("      <div class=\"form-group\">\n")
+          .append("        <label for=\"byDay\">By Day</label>\n")
+          .append("        <input type=\"text\" id=\"byDay\" name=\"byDay\" value=\"").append(h(byDay)).append("\" placeholder=\"MO,TU,WE,TH,FR\">\n")
+          .append("        <div class=\"help-text\">Comma-separated: SU,MO,TU,WE,TH,FR,SA; monthly or yearly can take an ordinal, e.g. 2TU or -1FR</div>\n")
+          .append("      </div>\n")
+          .append("      <div class=\"form-row\">\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"byMonthDay\">By Month Day</label>\n")
+          .append("          <input type=\"text\" id=\"byMonthDay\" name=\"byMonthDay\" value=\"").append(h(joinInts(rec != null ? rec.getByMonthDay() : null))).append("\" placeholder=\"15\">\n")
+          .append("          <div class=\"help-text\">Comma-separated days of the month, e.g. 1,15 or -1 for the last</div>\n")
+          .append("        </div>\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"byMonth\">By Month</label>\n")
+          .append("          <input type=\"text\" id=\"byMonth\" name=\"byMonth\" value=\"").append(h(joinInts(rec != null ? rec.getByMonth() : null))).append("\" placeholder=\"3\">\n")
+          .append("          <div class=\"help-text\">Comma-separated months, 1-12</div>\n")
+          .append("        </div>\n")
+          .append("      </div>\n")
+          .append("      <div class=\"form-row\">\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"bySetPos\">By Set Position</label>\n")
+          .append("          <input type=\"text\" id=\"bySetPos\" name=\"bySetPos\" value=\"").append(h(joinInts(rec != null ? rec.getBySetPos() : null))).append("\" placeholder=\"-1\">\n")
+          .append("          <div class=\"help-text\">Comma-separated positions within each period, e.g. -1 for the last</div>\n")
+          .append("        </div>\n")
+          .append("        <div class=\"form-group\">\n")
+          .append("          <label for=\"weekStart\">Week Start</label>\n")
+          .append("          <select id=\"weekStart\" name=\"weekStart\">\n")
+          .append("            <option value=\"\">Default (Monday)</option>\n");
+        for (String[] d : new String[][]{{"MO", "Monday"}, {"TU", "Tuesday"}, {"WE", "Wednesday"}, {"TH", "Thursday"}, {"FR", "Friday"}, {"SA", "Saturday"}, {"SU", "Sunday"}}) {
+            sb.append("            <option value=\"").append(d[0]).append("\"").append(selectedAttr(d[0].equals(weekStart))).append(">").append(d[1]).append("</option>\n");
+        }
+        sb.append("          </select>\n")
+          .append("        </div>\n")
+          .append("      </div>\n")
+          .append("    </div>\n")
+          .append("  </div>\n\n");
+        return sb.toString();
+    }
+
     // ── API: events (JSON, called by event-edit.js) ──────────────────────────
 
     @PostMapping(value = "/api/events", consumes = "application/json", produces = "application/json")
@@ -539,10 +720,8 @@ public class ConnectController {
         try {
             CalendarEvent evt = client.events().create(body.toCreateData());
             return ResponseEntity.ok(evt);
-        } catch (MobiscrollConnectException ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         } catch (Exception ex) {
-            return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage()));
+            return sdkError(ex);
         }
     }
 
@@ -554,10 +733,8 @@ public class ConnectController {
         try {
             CalendarEvent evt = client.events().update(body.toUpdateData());
             return ResponseEntity.ok(evt);
-        } catch (MobiscrollConnectException ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         } catch (Exception ex) {
-            return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage()));
+            return sdkError(ex);
         }
     }
 
@@ -569,11 +746,45 @@ public class ConnectController {
         try {
             client.events().delete(body.toDeleteParams());
             return ResponseEntity.ok(Map.of("success", true));
-        } catch (MobiscrollConnectException ex) {
-            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
         } catch (Exception ex) {
-            return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage()));
+            return sdkError(ex);
         }
+    }
+
+    /**
+     * Answers an SDK error with the status the API's error means, so the browser sees what the API said (a refused
+     * rule is a 400, an expired token a 401, a provider outage a 502). The SDK's own argument errors (a missing
+     * required id) are a 400; anything else is a 500. A validation error also carries the API's {@code reason}
+     * ({@code recurrence_invalid}, {@code recurrence_unsupported}) when it has one.
+     */
+    private static ResponseEntity<Map<String, Object>> sdkError(Exception ex) {
+        int status;
+        String message = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+        if (ex instanceof ValidationException) {
+            status = 400;
+        } else if (ex instanceof CalendarPermissionException) { // before authentication: it extends it
+            status = 403;
+        } else if (ex instanceof AuthenticationException) {
+            status = 401;
+        } else if (ex instanceof NotFoundException) {
+            status = 404;
+        } else if (ex instanceof RateLimitException) {
+            status = 429;
+        } else if (ex instanceof ServerException || ex instanceof NetworkException) {
+            status = 502;
+        } else if (ex instanceof IllegalArgumentException || ex instanceof NullPointerException) {
+            // Builders reject a missing required value (provider, calendarId, eventId ...).
+            status = 400;
+            if (ex instanceof NullPointerException && ex.getMessage() != null) message = "Missing required value: " + ex.getMessage();
+        } else {
+            status = 500;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", message);
+        if (ex instanceof ValidationException && ((ValidationException) ex).getReason() != null) {
+            body.put("reason", ((ValidationException) ex).getReason());
+        }
+        return ResponseEntity.status(status).body(body);
     }
 
     // ── Shared request body for /api/events ─────────────────────────────────
@@ -602,7 +813,8 @@ public class ConnectController {
                     .description(description)
                     .location(location)
                     .allDay(allDay)
-                    .attendees(attendees);
+                    .attendees(attendees)
+                    .recurrence(toRule(recurrence));
             if (start != null) b.start(OffsetDateTime.parse(start));
             if (end   != null) b.end(OffsetDateTime.parse(end));
             return b.build();
@@ -613,11 +825,14 @@ public class ConnectController {
                     .provider(providerOf(provider))
                     .calendarId(calendarId)
                     .eventId(eventId)
+                    .recurringEventId(blankToNull(recurringEventId))
+                    .updateMode(blankToNull(updateMode))
                     .title(title)
                     .description(description)
                     .location(location)
                     .allDay(allDay)
-                    .attendees(attendees);
+                    .attendees(attendees)
+                    .recurrence(toRule(recurrence));
             if (start != null) b.start(OffsetDateTime.parse(start));
             if (end   != null) b.end(OffsetDateTime.parse(end));
             return b.build();
@@ -628,6 +843,28 @@ public class ConnectController {
                     .provider(providerOf(provider))
                     .calendarId(calendarId)
                     .eventId(eventId)
+                    .recurringEventId(blankToNull(recurringEventId))
+                    .deleteMode(blankToNull(deleteMode))
+                    .build();
+        }
+
+        private static String blankToNull(String s) {
+            return s == null || s.isEmpty() ? null : s;
+        }
+
+        /** The form's recurrence as the SDK's rule; none without a frequency. */
+        private static RecurrenceRule toRule(RecurrenceBody r) {
+            if (r == null || r.frequency == null || r.frequency.isEmpty()) return null;
+            return RecurrenceRule.builder()
+                    .frequency(r.frequency)
+                    .interval(r.interval)
+                    .count(r.count)
+                    .until(blankToNull(r.until))
+                    .byDay(r.byDay)
+                    .byMonthDay(r.byMonthDay)
+                    .byMonth(r.byMonth)
+                    .bySetPos(r.bySetPos)
+                    .weekStart(blankToNull(r.weekStart))
                     .build();
         }
 
@@ -647,7 +884,12 @@ public class ConnectController {
         public String frequency;
         public Integer interval;
         public Integer count;
+        public String until;
         public List<String> byDay;
+        public List<Integer> byMonthDay;
+        public List<Integer> byMonth;
+        public List<Integer> bySetPos;
+        public String weekStart;
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

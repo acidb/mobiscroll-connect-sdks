@@ -3,6 +3,7 @@
 require 'sinatra'
 require 'sinatra/json'
 require 'json'
+require 'time'
 require 'dotenv/load'
 require 'mobiscroll-connect'
 
@@ -166,6 +167,9 @@ get '/event-edit' do
   @event_id = params[:event_id] || params[:eventId] || ''
   @calendar_id = params[:calendar_id] || params[:calendarId] || ''
   @provider = params[:provider] || ''
+  @recurring_event_id = params[:recurring_event_id] || params[:recurringEventId] || ''
+  @occurrence_start = params[:start] || ''
+  load_event_for_edit(client)
   erb :event_edit
 end
 
@@ -190,9 +194,9 @@ post '/api/events' do
     attendees: parse_attendees(body['attendees']),
     recurrence: parse_recurrence(body['recurrence'])
   )
-  json event.to_h
+  json event_json(event)
 rescue Mobiscroll::Connect::Error => e
-  halt 400, json(error: e.message)
+  halt sdk_error_status(e), json(sdk_error_body(e))
 end
 
 put '/api/events' do
@@ -206,6 +210,7 @@ put '/api/events' do
     description: body['description'],
     location: body['location'],
     all_day: body['allDay'],
+    recurring_event_id: body['recurringEventId'],
     update_mode: body['updateMode'],
     attendees: parse_attendees(body['attendees']),
     recurrence: parse_recurrence(body['recurrence'])
@@ -221,9 +226,9 @@ put '/api/events' do
     title: body['title'],
     **opts
   )
-  json event.to_h
+  json event_json(event)
 rescue Mobiscroll::Connect::Error => e
-  halt 400, json(error: e.message)
+  halt sdk_error_status(e), json(sdk_error_body(e))
 end
 
 delete '/api/events' do
@@ -242,10 +247,81 @@ delete '/api/events' do
   )
   json(success: true)
 rescue Mobiscroll::Connect::Error => e
-  halt 400, json(error: e.message)
+  halt sdk_error_status(e), json(sdk_error_body(e))
 end
 
 private
+
+# The HTTP status to answer an SDK error with, so the browser sees what the API said
+# (a refused rule is a 400, an expired token a 401, a provider outage a 502).
+def sdk_error_status(error)
+  case error
+  when Mobiscroll::Connect::ValidationError then 400
+  when Mobiscroll::Connect::CalendarPermissionError then 403
+  when Mobiscroll::Connect::AuthenticationError then 401
+  when Mobiscroll::Connect::NotFoundError then 404
+  when Mobiscroll::Connect::RateLimitError then 429
+  when Mobiscroll::Connect::ServerError, Mobiscroll::Connect::NetworkError then 502
+  else 500
+  end
+end
+
+def sdk_error_body(error)
+  body = { error: error.message }
+  body[:reason] = error.reason if error.is_a?(Mobiscroll::Connect::ValidationError) && error.reason
+  body
+end
+
+# CalendarEvent#to_h keeps nested structs, which Sinatra's `json` would turn into
+# "#<struct ...>" strings; attendees and the recurrence are sent as plain Hashes.
+def event_json(event)
+  event.to_h.merge(
+    attendees: event.attendees&.map { |a| a.respond_to?(:to_h) ? a.to_h : a },
+    recurrence: event.recurrence&.to_wire
+  )
+end
+
+# Reads the event being edited into @event, and the rule of its series into @recurrence: the
+# event's own when it is a series master, else its series' (by @recurring_event_id).
+# @recurrence_is_own is true only for a master, so the form sends the rule back only then; for an
+# occurrence it is shown unticked.
+def load_event_for_edit(client)
+  @event = find_event(client, @event_id, single_events: false) || find_occurrence(client)
+  @recurrence = @event&.recurrence
+  @recurrence_is_own = !@recurrence.nil?
+  return if @recurrence_is_own
+
+  @recurring_event_id = @event.recurring_event_id.to_s if @recurring_event_id.empty? && @event&.recurring_event_id
+  @recurrence = find_event(client, @recurring_event_id, single_events: false)&.recurrence
+end
+
+# `single_events: false` returns series masters and single events only, so an occurrence is read
+# with `single_events: true`, inside a day around the start the events list passed (else the API's
+# default window).
+def find_occurrence(client)
+  around = Time.parse(@occurrence_start) unless @occurrence_start.empty?
+  window = around ? { start: (around - 86_400).utc.iso8601, end: (around + 86_400).utc.iso8601 } : {}
+  find_event(client, @event_id, single_events: true, **window)
+rescue ArgumentError
+  find_event(client, @event_id, single_events: true)
+end
+
+# One event by id; nil when it is missing or cannot be read.
+def find_event(client, event_id, **options)
+  return nil if [@provider, @calendar_id, event_id].any? { |v| v.to_s.empty? }
+
+  ids = { @provider => { @calendar_id => [event_id] } }
+  client.events.list(event_ids: ids, **options).events.find { |e| e.id == event_id }
+rescue Mobiscroll::Connect::Error
+  nil
+end
+
+# A `datetime-local` value in UTC (the form sends it back with a `Z`), or the fallback.
+def edit_time(value, fallback)
+  value ? Time.parse(value.to_s).utc.strftime('%Y-%m-%dT%H:%M') : fallback
+rescue ArgumentError
+  fallback
+end
 
 def parse_attendees(attendees)
   return nil if attendees.nil? || attendees.empty?
@@ -264,8 +340,11 @@ def parse_recurrence(rec)
     frequency: rec['frequency'],
     interval: rec['interval'],
     count: rec['count'],
+    until: rec['until'],
     by_day: rec['byDay'],
     by_month_day: rec['byMonthDay'],
-    by_month: rec['byMonth']
+    by_month: rec['byMonth'],
+    by_set_pos: rec['bySetPos'],
+    week_start: rec['weekStart']
   )
 end

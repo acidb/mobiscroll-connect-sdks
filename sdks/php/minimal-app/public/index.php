@@ -64,6 +64,7 @@ function calendarEventToArray(\Mobiscroll\Connect\CalendarEvent $event): array
         'allDay' => $event->allDay,
         'recurringEventId' => $event->recurringEventId,
         'color' => $event->color,
+        'description' => $event->description,
         'location' => $event->location,
         'attendees' => $event->attendees,
         'custom' => $event->custom,
@@ -73,6 +74,8 @@ function calendarEventToArray(\Mobiscroll\Connect\CalendarEvent $event): array
         'status' => $event->status,
         'link' => $event->link,
         'original' => $event->original,
+        // A series master's rule in the API's shape (null on occurrences and single events)
+        'recurrence' => $event->recurrence?->toArray(),
     ];
 }
 
@@ -369,10 +372,29 @@ try {
         exit;
     }
 
+    // The HTTP status to answer an SDK error with, so the browser sees what the API said (a refused
+    // recurrence rule is a 400 with its reason, an expired token a 401, a provider outage a 502).
+    $status = match (true) {
+        $e instanceof \Mobiscroll\Connect\Exceptions\ValidationError => 400,
+        $e instanceof \Mobiscroll\Connect\Exceptions\CalendarPermissionError => 403,
+        $e instanceof \Mobiscroll\Connect\Exceptions\AuthenticationError => 401,
+        $e instanceof \Mobiscroll\Connect\Exceptions\NotFoundError => 404,
+        $e instanceof \Mobiscroll\Connect\Exceptions\RateLimitError => 429,
+        $e instanceof \Mobiscroll\Connect\Exceptions\ServerError,
+        $e instanceof \Mobiscroll\Connect\Exceptions\NetworkError => 502,
+        // The SDK's own argument errors (e.g. a missing required id)
+        $e instanceof \InvalidArgumentException => 400,
+        default => 500,
+    };
+    $extra = [];
+    if ($e instanceof \Mobiscroll\Connect\Exceptions\ValidationError) {
+        $extra = ['reason' => $e->getReason(), 'details' => $e->getDetails()];
+    }
+
     jsonResponse([
         'ok' => false,
         'action' => $action,
         'error' => $e->getMessage(),
         'class' => $e::class,
-    ], 500);
+    ] + $extra, $status);
 }

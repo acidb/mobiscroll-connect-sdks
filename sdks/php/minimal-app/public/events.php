@@ -97,6 +97,7 @@ header('Content-Type: text/html; charset=utf-8');
     }
 
     .status { color: var(--muted); font-size: 13px; margin: 8px 0 12px; }
+    #editLinks a { color: var(--accent2); display: block; margin: 4px 0; }
   </style>
 </head>
 
@@ -163,6 +164,11 @@ header('Content-Type: text/html; charset=utf-8');
     </section>
 
     <section class="panel">
+      <div class="title">Edit links (latest response)</div>
+      <div id="editLinks" class="status">Click Load Events</div>
+    </section>
+
+    <section class="panel">
       <div class="title">All events loaded (concatenated)</div>
       <pre id="outputConcat">{\n  "events": []\n}</pre>
     </section>
@@ -201,8 +207,30 @@ header('Content-Type: text/html; charset=utf-8');
       return '/?' + params.toString();
     }
 
+    // An occurrence's link adds its series (recurringEventId) and its start, so the edit page can read it
+    function editUrl(evt) {
+      const params = new URLSearchParams({ action: 'event-edit-page', provider: evt.provider, calendarId: evt.calendarId, eventId: evt.id });
+      if (evt.recurringEventId) {
+        params.set('recurringEventId', evt.recurringEventId);
+        params.set('start', evt.start);
+      }
+      return '/?' + params.toString();
+    }
+
+    function printEditLinks(events) {
+      const box = document.getElementById('editLinks');
+      box.textContent = events.length ? '' : 'No events';
+      events.forEach(function (evt) {
+        const a = document.createElement('a');
+        a.href = editUrl(evt);
+        a.textContent = (evt.title || '(no title)') + ' - ' + evt.start + (evt.recurringEventId ? ' (occurrence)' : '');
+        box.appendChild(a);
+      });
+    }
+
     function printEvents(data, append) {
       const latestEvents = Array.isArray(data.events) ? data.events : [];
+      printEditLinks(latestEvents);
       concatenatedEvents = append ? concatenatedEvents.concat(latestEvents) : latestEvents;
       outputLatest.textContent = JSON.stringify(data, null, 2);
       outputConcat.textContent = JSON.stringify({ ...data, events: concatenatedEvents }, null, 2);

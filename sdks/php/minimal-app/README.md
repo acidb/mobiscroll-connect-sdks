@@ -110,7 +110,7 @@ http://localhost:8080/?action=connection-status
 | `?action=ui` | ❌ | Open frontend test dashboard |
 | `?action=calendars-page` | ❌ | Open calendars test page |
 | `?action=events-page` | ❌ | Open events test page |
-| `?action=event-edit-page` | ❌ | Open event CRUD test page |
+| `?action=event-edit-page` | ❌ | Open event CRUD test page; with `provider`, `calendarId` and `eventId` (and, for an occurrence, `recurringEventId` and `start`) it loads that event into the form, as the edit links on the events page do |
 | `?action=auth-url` | ❌ | Generate OAuth authorization URL |
 | `?action=callback&code=...` | ❌ | OAuth callback handler (auto-called by browser redirect) |
 | `?action=calendars` | ✅ | List all calendars from connected providers |

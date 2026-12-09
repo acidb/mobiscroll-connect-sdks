@@ -50,7 +50,7 @@
               <br><span class="event-meta">→ <%= h(evt.end_time) %></span>
             </td>
             <td><% if evt.all_day %><span style="color:#6b7280;font-size:.8rem">all day</span><% end %></td>
-            <td><a href="/event-edit?eventId=<%= Rack::Utils.escape(evt.id.to_s) %>&calendarId=<%= Rack::Utils.escape(evt.calendar_id.to_s) %>&provider=<%= Rack::Utils.escape(evt.provider.to_s) %>">edit</a></td>
+            <td><a href="/event-edit?eventId=<%= Rack::Utils.escape(evt.id.to_s) %>&calendarId=<%= Rack::Utils.escape(evt.calendar_id.to_s) %>&provider=<%= Rack::Utils.escape(evt.provider.to_s) %><% if evt.recurring_event_id %>&recurringEventId=<%= Rack::Utils.escape(evt.recurring_event_id.to_s) %>&start=<%= Rack::Utils.escape(evt.start.to_s) %><% end %>">edit</a></td>
           </tr>
         <% end %>
       <% end %>

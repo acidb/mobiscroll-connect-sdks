@@ -33,7 +33,7 @@
     </div>
     <div class="form-group">
       <label for="recurringEventId">Recurring Event ID</label>
-      <input type="text" id="recurringEventId" name="recurringEventId" placeholder="Only for recurring event instances">
+      <input type="text" id="recurringEventId" name="recurringEventId" value="<%= h(@recurring_event_id) %>" placeholder="Only for recurring event instances">
       <div class="help-text">Only needed when editing a specific instance of a recurring event</div>
     </div>
     <div class="form-group">
@@ -51,19 +51,19 @@
     <h3 class="section-title">Event Details</h3>
     <div class="form-group">
       <label for="title">Title *</label>
-      <input type="text" id="title" name="title" value="Weekly Team Meeting" required>
+      <input type="text" id="title" name="title" value="<%= h(@event ? @event.title : 'Weekly Team Meeting') %>" required>
     </div>
     <div class="form-group">
       <label for="description">Description</label>
-      <textarea id="description" name="description">Discuss project updates and blockers.</textarea>
+      <textarea id="description" name="description"><%= h(@event ? @event.description : 'Discuss project updates and blockers.') %></textarea>
     </div>
     <div class="form-group">
       <label for="location">Location</label>
-      <input type="text" id="location" name="location" placeholder="Conference Room A">
+      <input type="text" id="location" name="location" value="<%= h(@event&.location) %>" placeholder="Conference Room A">
     </div>
     <div class="form-group">
       <label for="attendees">Attendees</label>
-      <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com"></textarea>
+      <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com"><%= h(Array(@event&.attendees).map { |a| a.respond_to?(:email) ? a.email : a }.compact.join("\n")) %></textarea>
       <div class="help-text">One email address per line</div>
     </div>
   </div>
@@ -71,52 +71,98 @@
   <div class="form-section">
     <h3 class="section-title">Date &amp; Time</h3>
     <div class="checkbox-group" style="margin-bottom:.9rem">
-      <input type="checkbox" id="allDay" name="allDay">
+      <input type="checkbox" id="allDay" name="allDay" <%= @event&.all_day ? 'checked' : '' %>>
       <label for="allDay">All-day event</label>
     </div>
     <div class="form-row">
       <div class="form-group">
         <label for="startDate">Start *</label>
-        <input type="datetime-local" id="startDate" name="startDate" value="<%= Time.now.strftime('%Y-%m-%dT%H:%M') %>" required>
+        <input type="datetime-local" id="startDate" name="startDate" value="<%= edit_time(@event&.start, Time.now.strftime('%Y-%m-%dT%H:%M')) %>" required>
       </div>
       <div class="form-group">
         <label for="endDate">End *</label>
-        <input type="datetime-local" id="endDate" name="endDate" value="<%= (Time.now + 3600).strftime('%Y-%m-%dT%H:%M') %>" required>
+        <input type="datetime-local" id="endDate" name="endDate" value="<%= edit_time(@event&.end_time, (Time.now + 3600).strftime('%Y-%m-%dT%H:%M')) %>" required>
       </div>
     </div>
   </div>
 
+  <% rec = @recurrence %>
   <div class="form-section">
     <div class="recurrence-toggle" onclick="toggleRecurrence()">
-      <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()">
-      <label for="recurrenceEnabled">Add Recurrence</label>
+      <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()" <%= @recurrence_is_own ? 'checked' : '' %>>
+      <label for="recurrenceEnabled"><%= if @recurrence_is_own then 'Recurrence' elsif rec then 'Recurrence (loaded from the series)' else 'Add Recurrence' end %></label>
     </div>
-    <div id="recurrenceContent" class="recurrence-content">
+    <% if rec && !@recurrence_is_own %>
+      <div class="help-text">The rule of this occurrence's series. Tick the box to send it, with the mode "This and following" or "All events in series".</div>
+    <% end %>
+    <% if rec&.lossy %>
+      <div class="help-text">This rule has parts Connect cannot describe; sending it back is refused. Change it before saving.</div>
+    <% end %>
+    <div id="recurrenceContent" class="recurrence-content<%= @recurrence_is_own ? ' show' : '' %>">
       <div class="form-row">
         <div class="form-group">
           <label for="frequency">Frequency</label>
           <select id="frequency" name="frequency">
-            <option value="DAILY">Daily</option>
-            <option value="WEEKLY">Weekly</option>
-            <option value="MONTHLY">Monthly</option>
-            <option value="YEARLY">Yearly</option>
+            <option value="DAILY" <%= rec&.frequency == 'DAILY' ? 'selected' : '' %>>Daily</option>
+            <option value="WEEKLY" <%= rec&.frequency == 'WEEKLY' ? 'selected' : '' %>>Weekly</option>
+            <option value="MONTHLY" <%= rec&.frequency == 'MONTHLY' ? 'selected' : '' %>>Monthly</option>
+            <option value="YEARLY" <%= rec&.frequency == 'YEARLY' ? 'selected' : '' %>>Yearly</option>
           </select>
         </div>
         <div class="form-group">
           <label for="interval">Interval</label>
-          <input type="number" id="interval" name="interval" value="1" min="1">
+          <input type="number" id="interval" name="interval" value="<%= rec&.interval || 1 %>" min="1">
           <div class="help-text">Repeat every N days/weeks/months</div>
         </div>
       </div>
-      <div class="form-group">
-        <label for="count">Count</label>
-        <input type="number" id="count" name="count" value="3" min="1">
-        <div class="help-text">Number of occurrences</div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="count">Count</label>
+          <input type="number" id="count" name="count" value="<%= rec ? rec.count : 3 %>" min="1">
+          <div class="help-text">Number of occurrences (ignored when Until is set)</div>
+        </div>
+        <div class="form-group">
+          <label for="until">Until</label>
+          <input type="text" id="until" name="until" value="<%= h(rec&.until) %>" placeholder="20271231T235959Z">
+          <div class="help-text">Last possible start: YYYYMMDDTHHMMSSZ (UTC) or YYYYMMDD</div>
+        </div>
       </div>
       <div class="form-group">
         <label for="byDay">By Day</label>
-        <input type="text" id="byDay" name="byDay" value="MO,TU,WE,TH,FR,SA,SU" placeholder="MO,TU,WE,TH,FR">
-        <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA</div>
+        <input type="text" id="byDay" name="byDay" value="<%= h(rec ? Array(rec.by_day).join(',') : 'MO,TU,WE,TH,FR,SA,SU') %>" placeholder="MO,TU,WE,TH,FR">
+        <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA; monthly or yearly can take an ordinal, e.g. 2TU or -1FR</div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="byMonthDay">By Month Day</label>
+          <input type="text" id="byMonthDay" name="byMonthDay" value="<%= h(Array(rec&.by_month_day).join(',')) %>" placeholder="15">
+          <div class="help-text">Comma-separated days of the month, e.g. 1,15 or -1 for the last</div>
+        </div>
+        <div class="form-group">
+          <label for="byMonth">By Month</label>
+          <input type="text" id="byMonth" name="byMonth" value="<%= h(Array(rec&.by_month).join(',')) %>" placeholder="3">
+          <div class="help-text">Comma-separated months, 1-12</div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="bySetPos">By Set Position</label>
+          <input type="text" id="bySetPos" name="bySetPos" value="<%= h(Array(rec&.by_set_pos).join(',')) %>" placeholder="-1">
+          <div class="help-text">Comma-separated positions within each period, e.g. -1 for the last</div>
+        </div>
+        <div class="form-group">
+          <label for="weekStart">Week Start</label>
+          <select id="weekStart" name="weekStart">
+            <option value="">Default (Monday)</option>
+            <option value="MO" <%= rec&.week_start == 'MO' ? 'selected' : '' %>>Monday</option>
+            <option value="TU" <%= rec&.week_start == 'TU' ? 'selected' : '' %>>Tuesday</option>
+            <option value="WE" <%= rec&.week_start == 'WE' ? 'selected' : '' %>>Wednesday</option>
+            <option value="TH" <%= rec&.week_start == 'TH' ? 'selected' : '' %>>Thursday</option>
+            <option value="FR" <%= rec&.week_start == 'FR' ? 'selected' : '' %>>Friday</option>
+            <option value="SA" <%= rec&.week_start == 'SA' ? 'selected' : '' %>>Saturday</option>
+            <option value="SU" <%= rec&.week_start == 'SU' ? 'selected' : '' %>>Sunday</option>
+          </select>
+        </div>
       </div>
     </div>
   </div>

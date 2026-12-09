@@ -82,12 +82,34 @@ document.addEventListener('DOMContentLoaded', function () {
     if (recurrenceCb.checked) {
       payload.recurrence = {
         frequency: document.getElementById('frequency').value,
-        interval:  parseInt(document.getElementById('interval').value, 10),
-        count:     parseInt(document.getElementById('count').value, 10),
       };
+      const interval = parseInt(document.getElementById('interval').value, 10);
+      if (!isNaN(interval)) payload.recurrence.interval = interval;
+      // count and until cannot both be set; until wins when given. Neither: the series has no end.
+      const until = document.getElementById('until').value.trim();
+      const count = parseInt(document.getElementById('count').value, 10);
+      if (until) {
+        payload.recurrence.until = until;
+      } else if (!isNaN(count)) {
+        payload.recurrence.count = count;
+      }
       const byDay = document.getElementById('byDay').value.trim();
       if (byDay) {
         payload.recurrence.byDay = byDay.split(',').map(function (d) { return d.trim(); });
+      }
+      function intList(id) {
+        const raw = document.getElementById(id).value.trim();
+        return raw ? raw.split(',').map(function (p) { return parseInt(p.trim(), 10); }) : null;
+      }
+      const byMonthDay = intList('byMonthDay');
+      if (byMonthDay) payload.recurrence.byMonthDay = byMonthDay;
+      const byMonth = intList('byMonth');
+      if (byMonth) payload.recurrence.byMonth = byMonth;
+      const bySetPos = intList('bySetPos');
+      if (bySetPos) payload.recurrence.bySetPos = bySetPos;
+      const weekStart = document.getElementById('weekStart').value;
+      if (weekStart) {
+        payload.recurrence.weekStart = weekStart;
       }
     }
 
@@ -109,7 +131,13 @@ document.addEventListener('DOMContentLoaded', function () {
         body: JSON.stringify(buildPayload(isUpdate)),
       });
       const data = await res.json();
-      if (res.ok) {
+      if (res.ok && isUpdate && document.getElementById('mode').value === 'following' && data.id) {
+        // "following" splits the series: the returned event is the new series, with a new id.
+        eventIdInput.value = data.id;
+        document.getElementById('recurringEventId').value = '';
+        syncDeleteBtn();
+        showResult('success', 'The series was split; the form now points at the new series ' + data.id);
+      } else if (res.ok) {
         showResult('success', isUpdate
           ? 'Event updated successfully!'
           : 'Event created! ID: ' + (data.id || ''));

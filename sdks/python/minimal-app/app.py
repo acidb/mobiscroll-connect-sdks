@@ -23,6 +23,7 @@ Routes (all on the same base URL, action-dispatched like the PHP app):
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -34,7 +35,16 @@ from mobiscroll_connect import (  # noqa: E402
     MobiscrollConnectClient,
     TokenResponse,
 )
-from mobiscroll_connect.exceptions import MobiscrollConnectError  # noqa: E402
+from mobiscroll_connect.exceptions import (  # noqa: E402
+    AuthenticationError,
+    CalendarPermissionError,
+    MobiscrollConnectError,
+    NetworkError,
+    NotFoundError,
+    RateLimitError,
+    ServerError,
+    ValidationError,
+)
 
 app = Flask(__name__, template_folder="templates")
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret-change-in-prod")
@@ -99,6 +109,7 @@ def _event_to_dict(event) -> dict:
         "allDay": event.all_day,
         "recurringEventId": event.recurring_event_id,
         "color": event.color,
+        "description": event.description,
         "location": event.location,
         "attendees": [
             {"email": a.email, "status": a.status, "organizer": a.organizer}
@@ -110,7 +121,124 @@ def _event_to_dict(event) -> dict:
         "privacy": event.privacy,
         "status": event.status,
         "link": event.link,
+        "recurrence": event.recurrence.to_dict() if event.recurrence else None,
     }
+
+
+def _parse_instant(value: str) -> datetime | None:
+    """An ISO 8601 date-time (a trailing ``Z`` is allowed) as an aware UTC datetime, else ``None``."""
+    if not value:
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def _edit_time(value: datetime | None) -> str:
+    """A start/end value in UTC, the way the form sends it back; empty when there is none."""
+    if not isinstance(value, datetime):
+        return ""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _find_event(client: MobiscrollConnectClient, provider: str, calendar_id: str, event_id: str, **options):
+    """One event by id; ``None`` when it is missing or cannot be read."""
+    if not (provider and calendar_id and event_id):
+        return None
+    try:
+        result = client.events.list(event_ids={provider: {calendar_id: [event_id]}}, **options)
+    except (MobiscrollConnectError, ValueError):
+        return None
+    return next((e for e in result.events if e.id == event_id), None)
+
+
+def _find_occurrence(client: MobiscrollConnectClient, provider: str, calendar_id: str, event_id: str, start: str):
+    """``single_events=False`` returns series masters and single events only, so an occurrence is
+    read with ``single_events=True``, inside a day around the ``start`` the events list passed
+    (else the API's default window)."""
+    around = _parse_instant(start)
+    window = {"start": around - timedelta(days=1), "end": around + timedelta(days=1)} if around else {}
+    return _find_event(client, provider, calendar_id, event_id, single_events=True, **window)
+
+
+def _event_edit_context() -> dict:
+    """Template values for the edit page: the ids from the query string and, when they name a
+    readable event, its fields.
+
+    ``rec`` is the rule to show: the event's own on a series master (``rec_is_own``, the box is
+    ticked), else its series' rule for an occurrence (unticked, so the rule is only sent when the
+    user chooses to). No event or a failed read leaves the old defaults."""
+    args = request.args
+    ctx: dict = {
+        "provider": args.get("provider") or "google",
+        "calendar_id": args.get("calendar_id") or args.get("calendarId") or "",
+        "event_id": args.get("event_id") or args.get("eventId") or "",
+        "recurring_event_id": args.get("recurring_event_id") or args.get("recurringEventId") or "",
+        "event": None,
+        "rec": None,
+        "rec_is_own": False,
+    }
+    start = args.get("start") or ""
+    if not (args.get("provider") and ctx["calendar_id"] and ctx["event_id"]):
+        return ctx
+    try:
+        client = _make_client()
+    except ValueError:
+        return ctx
+    if not _restore_credentials(client):
+        return ctx
+
+    provider, calendar_id = ctx["provider"], ctx["calendar_id"]
+    event = _find_event(client, provider, calendar_id, ctx["event_id"], single_events=False) \
+        or _find_occurrence(client, provider, calendar_id, ctx["event_id"], start)
+    if event is None:
+        return ctx
+
+    rec = event.recurrence
+    if rec is None:
+        if not ctx["recurring_event_id"] and event.recurring_event_id:
+            ctx["recurring_event_id"] = str(event.recurring_event_id)
+        series = _find_event(client, provider, calendar_id, ctx["recurring_event_id"], single_events=False)
+        rec = series.recurrence if series else None
+    ctx.update(
+        event={
+            "title": event.title or "",
+            "description": event.description or "",
+            "location": event.location or "",
+            "attendees": "\n".join(a.email for a in (event.attendees or []) if a.email),
+            "all_day": bool(event.all_day),
+            "start": _edit_time(event.start),
+            "end": _edit_time(event.end),
+        },
+        rec=rec,
+        rec_is_own=event.recurrence is not None,
+    )
+    return ctx
+
+
+def _sdk_error_status(exc: MobiscrollConnectError) -> int:
+    """The HTTP status to answer an SDK error with, so the browser sees what the API said
+    (a refused rule is a 400, not a server error)."""
+    if isinstance(exc, ValidationError):
+        return 400
+    if isinstance(exc, CalendarPermissionError):
+        return 403
+    if isinstance(exc, AuthenticationError):
+        return 401
+    if isinstance(exc, NotFoundError):
+        return 404
+    if isinstance(exc, RateLimitError):
+        return 429
+    if isinstance(exc, (ServerError, NetworkError)):
+        return 502
+    return 500
 
 
 def _err(message: str, status: int = 500, **extra):
@@ -159,7 +287,7 @@ def index():
     if action == "events-page":
         return render_template("events.html")
     if action == "event-edit-page":
-        return render_template("event_edit.html")
+        return render_template("event_edit.html", **_event_edit_context())
 
     # ---- build client (may raise if no credentials configured) ----------
     try:
@@ -316,7 +444,11 @@ def index():
             return jsonify({"success": revoked.success})
 
     except MobiscrollConnectError as exc:
-        return _err(str(exc), 500, action=action, code=exc.code)
+        extra = {"reason": exc.reason} if isinstance(exc, ValidationError) and exc.reason else {}
+        return _err(str(exc), _sdk_error_status(exc), action=action, code=exc.code, **extra)
+    except ValueError as exc:
+        # The SDK raises ValueError for missing required keys (e.g. event_id on delete).
+        return _err(str(exc), 400, action=action)
     except Exception as exc:
         return _err(str(exc), 500, action=action)
 
