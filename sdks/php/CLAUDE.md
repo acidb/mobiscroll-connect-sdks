@@ -47,7 +47,8 @@ WebhookVerifier                — static verifyWebhookSignature(): pure Ed25519
 WebhookKeyStore                — @internal process-wide webhook key cache (+ optional PSR-16 sharing)
 WebhookDelivery                — readonly DTO for a verified delivery; events are WebhookEvent (extends CalendarEvent + changeType). The delivery's `conference` object is converted in WebhookEvent::fromArray to `conference` = url string and `conferenceData` = REST shape (provider, autoGenerate, data keys at top level)
 TokenResponse                  — readonly DTO: access_token, token_type, expires_in, refresh_token
-CalendarEvent                  — readonly DTO for API event responses
+CalendarEvent                  — readonly DTO for API event responses; `recurrence` is an EventRecurrence on series masters
+EventRecurrence                — readonly DTO: a series master's rule + `exceptions` (strings) + `lossy`; `toArray()`/`jsonSerialize()` give the wire format, so a returned one can be sent back
 EventsListResponse             — readonly DTO wrapping []CalendarEvent + pagination
 Calendar                       — readonly DTO for calendar list entries
 ConnectionStatusResponse       — readonly DTO for /oauth/connection-status
@@ -57,7 +58,7 @@ RevokeResponse                 — readonly DTO for /oauth/revoke
 Exceptions/
   MobiscrollConnectException   — base; adds getCodeString()
   AuthenticationError          — 401/403
-  ValidationError              — 400/422; adds getDetails()
+  ValidationError              — 400/422; adds getDetails(), getReason() (the API's `code`, e.g. recurrence_invalid; getCodeString() stays VALIDATION_ERROR)
   NotFoundError                — 404
   RateLimitError               — 429; adds getRetryAfter()
   ServerError                  — 5xx; adds getStatusCode()
@@ -100,6 +101,7 @@ vendor/bin/phpunit tests/Unit/AuthTest.php   # single test file
 | `src/Config.php`                   | Immutable client config DTO                                                   |
 | `src/TokenResponse.php`            | OAuth token DTO                                                               |
 | `src/CalendarEvent.php`            | Event response DTO                                                            |
+| `src/EventRecurrence.php`          | Recurrence DTO of a series master (rule, exceptions, lossy)                   |
 | `src/EventsListResponse.php`       | Paginated events response DTO                                                 |
 | `src/Calendar.php`                 | Calendar response DTO                                                         |
 | `src/ConnectionStatusResponse.php` | Connection status DTO                                                         |
@@ -152,3 +154,4 @@ vendor/bin/phpunit tests/Unit/AuthTest.php   # single test file
 - `CalendarEvent::fromArray` throws `\InvalidArgumentException` for missing required fields (`provider`, `id`, `calendarId`).
 - All HTTP verbs set `Authorization: Bearer {token}` headers — never embed tokens in query strings or request bodies.
 - Webhook verification: the key cache is **per keys URL, process-wide** (static, shared by every client), fetched lazily, refreshed per `Cache-Control`, fetch attempted at most once a minute, and keeps the last good keys when a fetch fails. Under PHP-FPM that state lives for one request, so `webhookKeyCache` (PSR-16) persists keys and the last-attempt time across requests. The pinned `webhookPublicKey` is used **only when no fetched keys exist** — merging it in would keep a retired (possibly compromised) key valid. The key fetch uses its own plain Guzzle client, never `ApiClient`. Test vectors in `tests/Unit/fixtures/webhook-vectors.json` come from the Connect server's signer.
+- `Events::create()`/`update()` pass the body to Guzzle's `json` option unchanged, so `'recurrence' => null` (key present) is sent as JSON `null` and removes the rule; an absent key is not sent. An `EventRecurrence` value is serialized with `toArray()`. `Events::list()` returns the decoded array, so a master's `recurrence` there is an array; `CalendarEvent::fromArray` (create/update, webhooks, `EventsListResponse`) builds an `EventRecurrence`.

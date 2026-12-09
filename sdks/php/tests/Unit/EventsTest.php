@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Mobiscroll\Connect\Tests\Unit;
 
-use Mobiscroll\Connect\{CalendarEvent, EventsListResponse};
+use Mobiscroll\Connect\{CalendarEvent, EventRecurrence, EventsListResponse};
 
 class EventsTest extends BaseTestCase
 {
@@ -302,5 +302,114 @@ class EventsTest extends BaseTestCase
     public function testEventsListResponseInfoIsNullWhenAbsent(): void
     {
         $this->assertNull(EventsListResponse::fromArray(['events' => []])->info);
+    }
+
+    public function testEventRecurrenceFromArrayKeepsExceptionsAsStrings(): void
+    {
+        $recurrence = EventRecurrence::fromArray([
+            'frequency' => 'MONTHLY',
+            'interval' => 2,
+            'byDay' => ['2TU'],
+            'bySetPos' => [1],
+            'weekStart' => 'SU',
+            'exceptions' => ['20270427T080000Z'],
+            'lossy' => true,
+            'somethingNew' => 'ignored',
+        ]);
+
+        $this->assertSame('MONTHLY', $recurrence->frequency);
+        $this->assertSame(2, $recurrence->interval);
+        $this->assertSame(['2TU'], $recurrence->byDay);
+        $this->assertSame([1], $recurrence->bySetPos);
+        $this->assertSame('SU', $recurrence->weekStart);
+        $this->assertSame(['20270427T080000Z'], $recurrence->exceptions);
+        $this->assertTrue($recurrence->lossy);
+        $this->assertNull($recurrence->count);
+        $this->assertNull($recurrence->until);
+        $this->assertNull($recurrence->byMonthDay);
+        $this->assertNull($recurrence->byMonth);
+    }
+
+    public function testEventRecurrenceWithoutFrequencyOrExceptions(): void
+    {
+        $recurrence = EventRecurrence::fromArray(['lossy' => true]);
+
+        $this->assertNull($recurrence->frequency);
+        $this->assertSame([], $recurrence->exceptions);
+        $this->assertTrue($recurrence->lossy);
+        $this->assertFalse(EventRecurrence::fromArray([])->lossy);
+    }
+
+    public function testEventRecurrenceToArrayLeavesOutNullFields(): void
+    {
+        $recurrence = new EventRecurrence(frequency: 'WEEKLY', byDay: ['MO'], exceptions: ['20270427T080000Z']);
+
+        $this->assertSame(
+            ['frequency' => 'WEEKLY', 'byDay' => ['MO'], 'exceptions' => ['20270427T080000Z'], 'lossy' => false],
+            $recurrence->toArray(),
+        );
+        $this->assertSame($recurrence->toArray(), $recurrence->jsonSerialize());
+        $this->assertSame(
+            '{"frequency":"WEEKLY","byDay":["MO"],"exceptions":["20270427T080000Z"],"lossy":false}',
+            json_encode($recurrence),
+        );
+    }
+
+    public function testSeriesMasterHasRecurrenceAndOccurrenceHasNone(): void
+    {
+        $master = CalendarEvent::fromArray([
+            'provider' => 'microsoft',
+            'id' => 'series1',
+            'calendarId' => 'cal1',
+            'title' => 'Standup',
+            'start' => '2027-03-16T08:00:00Z',
+            'end' => '2027-03-16T08:15:00Z',
+            'recurrence' => ['frequency' => 'MONTHLY', 'exceptions' => ['20270427T080000Z'], 'lossy' => false],
+        ]);
+        $occurrence = CalendarEvent::fromArray([
+            'provider' => 'microsoft',
+            'id' => 'occ1',
+            'calendarId' => 'cal1',
+            'recurringEventId' => 'series1',
+        ]);
+
+        $this->assertInstanceOf(EventRecurrence::class, $master->recurrence);
+        $this->assertSame(['20270427T080000Z'], $master->recurrence->exceptions);
+        $this->assertNull($occurrence->recurrence);
+        $this->assertSame('series1', $occurrence->recurringEventId);
+    }
+
+    public function testEventsListResponseParsesTheRecurrenceOfMasters(): void
+    {
+        $response = EventsListResponse::fromArray(['events' => [
+            [
+                'provider' => 'google',
+                'id' => 'series1',
+                'calendarId' => 'cal1',
+                'recurrence' => ['frequency' => 'DAILY', 'exceptions' => [], 'lossy' => false],
+            ],
+            ['provider' => 'google', 'id' => 'occ1', 'calendarId' => 'cal1', 'recurringEventId' => 'series1'],
+        ]]);
+
+        $this->assertSame('DAILY', $response->events[0]->recurrence?->frequency);
+        $this->assertNull($response->events[1]->recurrence);
+    }
+
+    public function testEventsListReturnsTheRecurrenceOfMastersAsArrays(): void
+    {
+        $mockHandler = new \GuzzleHttp\Handler\MockHandler([new \GuzzleHttp\Psr7\Response(200, [], (string)json_encode(['events' => [
+            ['provider' => 'google', 'id' => 'series1', 'recurrence' => ['frequency' => 'DAILY', 'exceptions' => ['20270427T080000Z'], 'lossy' => false]],
+            ['provider' => 'google', 'id' => 'occ1', 'recurringEventId' => 'series1'],
+        ]]))]);
+        $httpClient = new \GuzzleHttp\Client(['handler' => \GuzzleHttp\HandlerStack::create($mockHandler)]);
+        $apiClient = (new \ReflectionObject($this->client))->getProperty('apiClient')->getValue($this->client);
+        $this->assertNotNull($apiClient);
+        (new \ReflectionObject($apiClient))->getProperty('httpClient')->setValue($apiClient, $httpClient);
+
+        $result = $this->client->events()->list(['singleEvents' => false]);
+
+        $this->assertSame(['20270427T080000Z'], $result['events'][0]['recurrence']['exceptions']);
+        $this->assertFalse($result['events'][0]['recurrence']['lossy']);
+        $this->assertArrayNotHasKey('recurrence', $result['events'][1]);
     }
 }

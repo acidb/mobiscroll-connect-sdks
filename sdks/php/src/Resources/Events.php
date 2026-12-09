@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Mobiscroll\Connect\Resources;
 
-use Mobiscroll\Connect\{ApiClient, CalendarEvent};
+use Mobiscroll\Connect\{ApiClient, CalendarEvent, EventRecurrence};
 
 class Events
 {
@@ -23,6 +23,28 @@ class Events
         return $date instanceof \DateTime
             ? $date->format('Y-m-d\TH:i:s\Z')
             : (string)$date;
+    }
+
+    /**
+     * Format DateTime fields to ISO 8601 strings and serialize a returned EventRecurrence. A `recurrence` of
+     * `null` that is present stays in the body and is sent as JSON `null`; an absent key is not sent.
+     *
+     * @param array<string, mixed> $event
+     * @return array<string, mixed>
+     */
+    private function prepareEventBody(array $event): array
+    {
+        if (isset($event['start'])) {
+            $event['start'] = $this->formatDate($event['start']);
+        }
+        if (isset($event['end'])) {
+            $event['end'] = $this->formatDate($event['end']);
+        }
+        if (($event['recurrence'] ?? null) instanceof EventRecurrence) {
+            $event['recurrence'] = $event['recurrence']->toArray();
+        }
+
+        return $event;
     }
 
     /**
@@ -169,7 +191,12 @@ class Events
      *   - location?: string
      *   - allDay?: bool
      *   - attendees?: string[] Attendee email addresses
-     *   - recurrence?: array{frequency: string, interval?: int, count?: int, until?: string, byDay?: string[], byMonthDay?: int[], byMonth?: int[]}
+     *   - recurrence?: array{frequency: string, interval?: int, count?: int, until?: string, byDay?: string[], byMonthDay?: int[], byMonth?: int[], bySetPos?: int[], weekStart?: string}|EventRecurrence
+     *     Creates a recurring series. Every field means what the same part of an RFC 5545 `RRULE` means, on every
+     *     provider. `byDay` takes ordinals in a monthly or yearly rule (`'2TU'`, `'-1FR'`); `bySetPos` picks positions
+     *     within each period (`[-1]` for the last); `weekStart` is the first day of the week (`'MO'`..`'SU'`, default
+     *     `'MO'`). A rule the provider cannot store exactly is rejected with a `ValidationError` whose reason is
+     *     `recurrence_unsupported`. The returned master has `recurrence`
      *   - custom?: array<string, mixed>
      *   - conference?: string Conference meeting URL
      *   - conferenceData?: array{autoGenerate?: bool, provider?: string} Conference options; `autoGenerate: true`
@@ -181,13 +208,7 @@ class Events
      */
     public function create(array $event): CalendarEvent
     {
-        // Format DateTime fields to ISO 8601 strings
-        if (isset($event['start'])) {
-            $event['start'] = $this->formatDate($event['start']);
-        }
-        if (isset($event['end'])) {
-            $event['end'] = $this->formatDate($event['end']);
-        }
+        $event = $this->prepareEventBody($event);
 
         $response = $this->apiClient->post('/event', $event);
         return $this->extractEventFromResponse($response, 'create');
@@ -206,20 +227,20 @@ class Events
      *   - description?: string
      *   - location?: string
      *   - recurringEventId?: string
-     *   - updateMode?: string 'this'|'following'|'all'
-     *   - plus any create field: allDay, attendees (email strings), recurrence, custom, conference, conferenceData,
+     *   - updateMode?: string 'this'|'following'|'all'. For an occurrence (`eventId`) of the series
+     *     `recurringEventId`: the occurrence, the whole series, or `'following'`, which splits the series: the
+     *     occurrences from this one on become a new series with a new ID, and the returned event is that new series
+     *   - recurrence?: array|EventRecurrence|null As in `create()`; replaces the whole rule of a series (a changed
+     *     rule keeps the exceptions that still fall on it). Leave the key out to keep the rule; a present `null`
+     *     removes it (the series becomes a single event) and is sent as JSON `null`. A recurrence returned by the
+     *     API can be sent back (its `exceptions` and `lossy` are ignored)
+     *   - plus any create field: allDay, attendees (email strings), custom, conference, conferenceData,
      *     availability, privacy, status
      * @return CalendarEvent
      */
     public function update(array $event): CalendarEvent
     {
-        // Format DateTime fields to ISO 8601 strings
-        if (isset($event['start'])) {
-            $event['start'] = $this->formatDate($event['start']);
-        }
-        if (isset($event['end'])) {
-            $event['end'] = $this->formatDate($event['end']);
-        }
+        $event = $this->prepareEventBody($event);
 
         $response = $this->apiClient->put('/event', $event);
         return $this->extractEventFromResponse($response, 'update');
