@@ -1,0 +1,145 @@
+package mobiscroll_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	mobiscroll "github.com/acidb/mobiscroll-connect-sdks/sdks/go"
+	"github.com/acidb/mobiscroll-connect-sdks/sdks/go/testsupport"
+)
+
+// These tests use only identifiers that exist in Go SDK 1.7.x: they pin the
+// behaviour of existing inputs, so they pass before and after the recurrence
+// changes of 1.8.0. The golden strings are the output of 1.7.x.
+const (
+	goldenUpdateFull = `{"provider":"google","calendarId":"c1","eventId":"occ","recurringEventId":"ser","updateMode":"following","title":"T \u003c\u0026\u003e","description":"D","location":"L","start":"2027-03-09T10:00:00Z","end":"2027-03-09T11:00:00Z","allDay":false,"attendees":["a@x.com"],"recurrence":{"frequency":"MONTHLY","interval":2,"count":5,"until":"20271231T000000Z","byDay":["2TU","-1FR"],"byMonthDay":[1,2],"byMonth":[3]},"custom":{"k":"v"},"availability":"busy","privacy":"private","status":"confirmed","conference":"https://m.example/x","conferenceData":{"autoGenerate":true,"provider":"google"}}`
+	goldenUpdateMin  = `{"provider":"google","calendarId":"c","eventId":"e"}`
+	goldenCreate     = `{"provider":"google","calendarId":"c1","title":"T","start":"2027-03-09T10:00:00Z","end":"2027-03-09T11:00:00Z","recurrence":{"frequency":"WEEKLY","byDay":["MO"]}}`
+)
+
+func legacyUpdateData() *mobiscroll.EventUpdateData {
+	start := time.Date(2027, 3, 9, 10, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	return &mobiscroll.EventUpdateData{
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "c1", EventID: "occ", RecurringEventID: "ser", UpdateMode: "following",
+		Title: "T <&>", Description: "D", Location: "L", Start: &start, End: &end, AllDay: mobiscroll.Ptr(false),
+		Attendees: []string{"a@x.com"},
+		Recurrence: &mobiscroll.RecurrenceRule{
+			Frequency: "MONTHLY", Interval: mobiscroll.Ptr(2), Count: mobiscroll.Ptr(5), Until: "20271231T000000Z",
+			ByDay: []string{"2TU", "-1FR"}, ByMonthDay: []int{1, 2}, ByMonth: []int{3},
+		},
+		Custom: map[string]any{"k": "v"}, Availability: "busy", Privacy: "private", Status: "confirmed",
+		Conference:     "https://m.example/x",
+		ConferenceData: &mobiscroll.EventConferenceData{AutoGenerate: mobiscroll.Ptr(true), Provider: "google"},
+	}
+}
+
+func newWriteTestClient(t *testing.T, responses ...string) (*mobiscroll.Client, *testsupport.MockServer) {
+	t.Helper()
+	srv := testsupport.NewMockServer(t)
+	for _, r := range responses {
+		srv.EnqueueJSON(r)
+	}
+	c := mobiscroll.NewClient("id", "secret", "https://app/cb", mobiscroll.WithBaseURL(srv.URL+"/api"))
+	c.SetCredentials(&mobiscroll.TokenResponse{AccessToken: "at"})
+	return c, srv
+}
+
+func TestEventUpdateData_ExistingInputMarshalsAsInV17(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data *mobiscroll.EventUpdateData
+		want string
+	}{
+		"every 1.7 field set": {legacyUpdateData(), goldenUpdateFull},
+		"required fields only": {&mobiscroll.EventUpdateData{
+			Provider: mobiscroll.ProviderGoogle, CalendarID: "c", EventID: "e",
+		}, goldenUpdateMin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := json.Marshal(tc.data)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if string(b) != tc.want {
+				t.Errorf("json.Marshal changed:\n got %s\nwant %s", b, tc.want)
+			}
+
+			c, srv := newWriteTestClient(t, `{"id":"e1","provider":"google","calendarId":"c1","title":"x"}`)
+			if _, err := c.Events().Update(context.Background(), tc.data); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if got := string(srv.Requests()[0].Body); got != tc.want {
+				t.Errorf("request body changed:\n got %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEventCreateData_ExistingInputMarshalsAsInV17(t *testing.T) {
+	start := time.Date(2027, 3, 9, 10, 0, 0, 0, time.UTC)
+	data := &mobiscroll.EventCreateData{
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "c1", Title: "T", Start: start, End: start.Add(time.Hour),
+		Recurrence: &mobiscroll.RecurrenceRule{Frequency: "WEEKLY", ByDay: []string{"MO"}},
+	}
+	c, srv := newWriteTestClient(t, `{"id":"e1","provider":"google","calendarId":"c1","title":"T"}`)
+	if _, err := c.Events().Create(context.Background(), data); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if got := string(srv.Requests()[0].Body); got != goldenCreate {
+		t.Errorf("request body changed:\n got %s\nwant %s", got, goldenCreate)
+	}
+	rule, _ := json.Marshal(&mobiscroll.RecurrenceRule{Frequency: "DAILY"})
+	if string(rule) != `{"frequency":"DAILY"}` {
+		t.Errorf("rule JSON changed: %s", rule)
+	}
+}
+
+func TestEvents_UpdateSendsNoRecurrenceKeyWhenAbsent(t *testing.T) {
+	c, srv := newWriteTestClient(t, `{"id":"e1","provider":"google","calendarId":"c1","title":"x"}`)
+	if _, err := c.Events().Update(context.Background(), &mobiscroll.EventUpdateData{
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "c1", EventID: "e1", Title: "x",
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(srv.Requests()[0].Body, &sent); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if _, ok := sent["recurrence"]; ok {
+		t.Errorf("recurrence must not be sent when absent: %s", srv.Requests()[0].Body)
+	}
+}
+
+func TestErrorMapping_ValidationErrorWithoutCodeKeepsMessageAndDetails(t *testing.T) {
+	srv := testsupport.NewMockServer(t)
+	srv.Enqueue(testsupport.MockResponse{
+		Status:  400,
+		Body:    `{"message":"title is required","details":{"field":"title"}}`,
+		Headers: map[string]string{"Content-Type": "application/json"},
+	})
+	c := mobiscroll.NewClient("id", "secret", "https://app/cb", mobiscroll.WithBaseURL(srv.URL+"/api"))
+	c.SetCredentials(&mobiscroll.TokenResponse{AccessToken: "at"})
+
+	_, err := c.Events().Create(context.Background(), &mobiscroll.EventCreateData{Provider: mobiscroll.ProviderGoogle, CalendarID: "c"})
+	var ve *mobiscroll.ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected *ValidationError, got %T: %v", err, err)
+	}
+	if ve.Error() != "title is required" || ve.Code() != "VALIDATION_ERROR" || string(ve.Details) != `{"field":"title"}` {
+		t.Errorf("unexpected error: %q %q %s", ve.Error(), ve.Code(), ve.Details)
+	}
+}
+
+func TestCalendarEvent_ToleratesUnknownRecurrenceFields(t *testing.T) {
+	var ev mobiscroll.CalendarEvent
+	const payload = `{"provider":"google","id":"m","calendarId":"c","title":"T","recurrence":{"frequency":"DAILY","somethingNew":{"a":1}}}`
+	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if ev.ID != "m" {
+		t.Errorf("unexpected event: %+v", ev)
+	}
+}

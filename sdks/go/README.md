@@ -85,6 +85,43 @@ _, err = client.Webhooks().UnsubscribeWebhook(ctx, &mobiscroll.UnsubscribeWebhoo
 
 The `mobiscroll.Ptr` helper exists so you can fill in optional `*T` fields inline without declaring a local variable just to take its address.
 
+## Recurring events
+
+Set `Recurrence` (a `*RecurrenceRule`) to create a series. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `WeekStart` and `BySetPos` are available, and `ByDay` takes an ordinal in a monthly or yearly rule (`"2TU"`, `"-1FR"`).
+
+```go
+series, err := client.Events().Create(ctx, &mobiscroll.EventCreateData{
+    Provider:   mobiscroll.ProviderGoogle,
+    CalendarID: "primary",
+    Title:      "Review",
+    Start:      time.Date(2027, 3, 9, 10, 0, 0, 0, time.UTC),
+    End:        time.Date(2027, 3, 9, 11, 0, 0, 0, time.UTC),
+    // last weekday of the month
+    Recurrence: &mobiscroll.RecurrenceRule{
+        Frequency: "MONTHLY",
+        ByDay:     []string{"MO", "TU", "WE", "TH", "FR"},
+        BySetPos:  []int{-1},
+    },
+})
+
+fmt.Println(series.Recurrence.Exceptions) // [] until an occurrence is deleted or changed
+```
+
+A series master (from `Events().List` with `SingleEvents: mobiscroll.Ptr(false)`, `EventIDs` with `SingleEvents` false, `Create`, `Update` and webhook deliveries) has `Recurrence`, an `*EventRecurrence` with two read-only fields: `Exceptions`, the original start of every deleted or changed occurrence (strings such as `"20270427T080000Z"`, not parsed), and `Lossy`, `true` when the rule has a part no field describes. `Frequency` is `""` for a rule repeating more often than daily. Occurrences and single events have no `Recurrence` (it is nil); an occurrence's `RecurringEventID` names the series.
+
+On `Events().Update`, `Recurrence` replaces the whole rule, nil keeps it, and `RemoveRecurrence: true` removes it (the series becomes a single event); the request then has `"recurrence":null`. `RemoveRecurrence` together with a non-nil `Recurrence` returns a `*ValidationError` and sends no request. `series.Recurrence.Rule()` returns the rule part of a returned `EventRecurrence` as a `*RecurrenceRule`, to send it back. `UpdateMode: "following"` on an occurrence (with `RecurringEventID`) splits the series and returns the new series, with a new ID.
+
+```go
+_, err = client.Events().Update(ctx, &mobiscroll.EventUpdateData{
+    Provider:         mobiscroll.ProviderGoogle,
+    CalendarID:       "primary",
+    EventID:          series.ID,
+    RemoveRecurrence: true,
+})
+```
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, returns a `*ValidationError` whose `Reason` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
+
 ## List events by ID and event options
 
 `IncludeCancelled: mobiscroll.Ptr(true)` also returns the deleted occurrences of series that still exist, as events with `Status` `"cancelled"` (with `SingleEvents` true, the default). `EventIDs` returns only the given events: at most 40 IDs per request, given per provider and calendar ID, and not combinable with `CalendarIDs`. With `SingleEvents` false each ID returns the event itself, in the order of the IDs, without a time window; with `SingleEvents` true it returns what the list returns for that ID between `Start` and `End`. IDs that no longer exist are left out. `result.Info`, when not nil, maps a provider to a message about a provider that could not be read, or about calendars no connected account can read.
@@ -100,7 +137,7 @@ result, err := client.Events().List(ctx, &mobiscroll.EventListParams{
 
 ## Webhook series mode
 
-`SingleEvents: mobiscroll.Ptr(false)` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When nil, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `sub.SingleEvents` is the mode the channel was created with, and nil when the response does not carry it.
+`SingleEvents: mobiscroll.Ptr(false)` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When nil, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `sub.SingleEvents` is the mode the channel was created with, and nil when the response does not carry it.
 
 ```go
 sub, err := client.Webhooks().SubscribeWebhook(ctx, &mobiscroll.SubscribeWebhookParams{
@@ -165,7 +202,7 @@ http.HandleFunc("/webhooks/mobiscroll", func(w http.ResponseWriter, r *http.Requ
 })
 ```
 
-Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `ChangeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `VerifyWebhook` converts it to the shape the events endpoints return: `Conference` is the join URL string (empty when the object has no non-empty `url`) and `ConferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; nil when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `WebhookInvalidPayload`.
+Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `ChangeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `VerifyWebhook` converts it to the shape the events endpoints return: `Conference` is the join URL string (empty when the object has no non-empty `url`) and `ConferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; nil when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `WebhookInvalidPayload`. A series master has `Recurrence`, as in `Events().List`; a deleted master has none (nil).
 
 The public keys are fetched from `https://connect.mobiscroll.com/.well-known/webhook-keys` on the first delivery and cached for the whole process, shared by every `Client`, as the endpoint's `Cache-Control` allows. If no signature matches, the keys are fetched again (at most once a minute) before the delivery is rejected, so key rotations need no action on your side.
 
@@ -220,11 +257,13 @@ if err != nil {
 }
 ```
 
+`ValidationError.Reason` is the API's error code when the response has one, such as `"recurrence_invalid"` or `"recurrence_unsupported"`, and empty otherwise; `Code()` stays `"VALIDATION_ERROR"`.
+
 | HTTP | Error type | Extra field |
 |---|---|---|
 | 401 / 403 | `*AuthenticationError` | — (after refresh+retry has been exhausted) |
 | 404 | `*NotFoundError` | — |
-| 400 / 422 | `*ValidationError` | `Details` (`json.RawMessage`) |
+| 400 / 422 | `*ValidationError` | `Details` (`json.RawMessage`), `Reason` (`string`) |
 | 429 | `*RateLimitError` | `RetryAfter` (`int`, seconds) |
 | 5xx | `*ServerError` | `StatusCode` (`int`) |
 | Transport (timeout / DNS / reset) | `*NetworkError` | wraps the underlying error (`Unwrap`) |

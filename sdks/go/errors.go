@@ -53,9 +53,16 @@ func (*NotFoundError) Code() string    { return "NOT_FOUND_ERROR" }
 
 // ValidationError is returned for HTTP 400 and 422 responses. Details holds
 // the raw "details" field from the API error payload, if present.
+//
+// Reason is the API's error code ("code" in the error payload) when the
+// response has one as a string, otherwise empty: "recurrence_invalid" (the
+// recurrence rule breaks RFC 5545) or "recurrence_unsupported" (the calendar
+// provider cannot store the rule). Code() stays "VALIDATION_ERROR". Reason is
+// available from version 1.8.0.
 type ValidationError struct {
 	Message string
 	Details json.RawMessage
+	Reason  string
 }
 
 func (e *ValidationError) Error() string { return e.Message }
@@ -156,7 +163,7 @@ func mapResponseError(resp *http.Response) error {
 	case http.StatusNotFound:
 		return &NotFoundError{Message: msg}
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return &ValidationError{Message: msg, Details: details}
+		return &ValidationError{Message: msg, Details: details, Reason: extractReason(body)}
 	case http.StatusTooManyRequests:
 		retry := 0
 		if h := resp.Header.Get("Retry-After"); h != "" {
@@ -185,6 +192,22 @@ func parseCalendarPermission(body []byte) ([]BlockedAccount, bool) {
 		return nil, false
 	}
 	return parsed.Accounts, true
+}
+
+// extractReason returns the "code" of a JSON error payload when it is a
+// string, otherwise "".
+func extractReason(body []byte) string {
+	var parsed struct {
+		Code json.RawMessage `json:"code"`
+	}
+	if len(body) == 0 || json.Unmarshal(body, &parsed) != nil {
+		return ""
+	}
+	var reason string
+	if json.Unmarshal(parsed.Code, &reason) != nil {
+		return ""
+	}
+	return reason
 }
 
 // extractMessage pulls a human-readable message and the optional details field

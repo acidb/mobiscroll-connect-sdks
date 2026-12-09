@@ -128,8 +128,21 @@ type Attendee struct {
 	Organizer *bool  `json:"organizer,omitempty"`
 }
 
-// RecurrenceRule is an iCal-style recurrence rule. Frequency is one of
-// "DAILY", "WEEKLY", "MONTHLY", "YEARLY".
+// RecurrenceRule is a recurrence rule to write, as the Recurrence of
+// EventCreateData and EventUpdateData. Every field means what the same part of
+// an RFC 5545 RRULE means, on every provider; a rule a provider cannot store
+// exactly is rejected with a *ValidationError whose Reason is
+// "recurrence_unsupported".
+//
+// Frequency is required: "DAILY", "WEEKLY", "MONTHLY" or "YEARLY". Count (the
+// number of occurrences) and Until (the last possible date-time,
+// "YYYYMMDDTHHMMSSZ" in UTC, or a date, "YYYYMMDD") cannot be combined. ByDay
+// holds weekday codes ("MO" ... "SU"); in a "MONTHLY" or "YEARLY" rule a code
+// can carry an ordinal, for example "2TU" or "-1FR". BySetPos picks
+// occurrences from the set the other By fields select in each period, for
+// example []int{-1} for the last one. WeekStart is the first day of the week
+// ("MO" ... "SU"); empty is "MO". BySetPos and WeekStart are available from
+// version 1.8.0.
 type RecurrenceRule struct {
 	Frequency  string   `json:"frequency"`
 	Interval   *int     `json:"interval,omitempty"`
@@ -138,6 +151,65 @@ type RecurrenceRule struct {
 	ByDay      []string `json:"byDay,omitempty"`
 	ByMonthDay []int    `json:"byMonthDay,omitempty"`
 	ByMonth    []int    `json:"byMonth,omitempty"`
+	BySetPos   []int    `json:"bySetPos,omitempty"`
+	WeekStart  string   `json:"weekStart,omitempty"`
+}
+
+// EventRecurrence is the rule of a recurring series as the API returns it, in
+// CalendarEvent.Recurrence of a series master. Occurrences and single events
+// have none (nil); an occurrence's RecurringEventID names its series.
+//
+// Frequency is empty for a rule that repeats more often than daily (made
+// outside Connect); Lossy is then true. Exceptions holds the original start of
+// every deleted or changed occurrence of the whole series, "YYYYMMDDTHHMMSSZ"
+// in UTC (UTC midnight for an all-day series), ascending, kept as the strings
+// the API sends and not parsed; it is empty when there are none. Lossy is true
+// when the provider's rule has a part no field describes (the full rule is in
+// the event's Original), or when Exceptions may be incomplete because the
+// series could not be read. Updating with a Rule() whose Lossy is true is
+// rejected with a *ValidationError.
+//
+// Available from version 1.8.0. Fields the API adds later are ignored.
+type EventRecurrence struct {
+	Frequency  string   `json:"frequency,omitempty"`
+	Interval   *int     `json:"interval,omitempty"`
+	Count      *int     `json:"count,omitempty"`
+	Until      string   `json:"until,omitempty"`
+	ByDay      []string `json:"byDay,omitempty"`
+	ByMonthDay []int    `json:"byMonthDay,omitempty"`
+	ByMonth    []int    `json:"byMonth,omitempty"`
+	BySetPos   []int    `json:"bySetPos,omitempty"`
+	WeekStart  string   `json:"weekStart,omitempty"`
+	Exceptions []string `json:"exceptions,omitempty"`
+	Lossy      bool     `json:"lossy,omitempty"`
+}
+
+// Rule returns the rule part of r (without Exceptions and Lossy) as a
+// *RecurrenceRule, so a returned recurrence can be sent back as the Recurrence
+// of EventUpdateData: the same rule leaves the series and its exceptions
+// untouched. The result shares no memory with r. It returns nil when r is nil.
+func (r *EventRecurrence) Rule() *RecurrenceRule {
+	if r == nil {
+		return nil
+	}
+	rule := &RecurrenceRule{
+		Frequency: r.Frequency,
+		Until:     r.Until,
+		WeekStart: r.WeekStart,
+	}
+	if r.Interval != nil {
+		v := *r.Interval
+		rule.Interval = &v
+	}
+	if r.Count != nil {
+		v := *r.Count
+		rule.Count = &v
+	}
+	rule.ByDay = append([]string(nil), r.ByDay...)
+	rule.ByMonthDay = append([]int(nil), r.ByMonthDay...)
+	rule.ByMonth = append([]int(nil), r.ByMonth...)
+	rule.BySetPos = append([]int(nil), r.BySetPos...)
+	return rule
 }
 
 // CalendarEvent is an event returned by the API. The field set mirrors the
@@ -168,6 +240,14 @@ type CalendarEvent struct {
 	Link         string                     `json:"link,omitempty"`
 	Original     json.RawMessage            `json:"original,omitempty"`
 	Additional   map[string]json.RawMessage `json:"-"`
+	// Recurrence is the rule of a recurring series, set on a series master: in
+	// a list with SingleEvents false (also with EventIDs), in what Events.Create
+	// and Events.Update return, and in a webhook delivery (a deleted master has
+	// none). Nil on an occurrence and on a single event; RecurringEventID names
+	// the series of an occurrence. With UpdateMode "following" on an occurrence,
+	// Events.Update returns the new series, which has a new ID. Available from
+	// version 1.8.0.
+	Recurrence *EventRecurrence `json:"recurrence,omitempty"`
 }
 
 // EventListParams is the input to Events.List. All fields are optional.
@@ -220,7 +300,8 @@ type EventsListResponse struct {
 	Info map[Provider]string `json:"info,omitempty"`
 }
 
-// EventCreateData is the body for Events.Create.
+// EventCreateData is the body for Events.Create. Recurrence creates a recurring
+// series; the returned event is its master, with Recurrence set.
 type EventCreateData struct {
 	Provider     Provider        `json:"provider"`
 	CalendarID   string          `json:"calendarId"`
@@ -256,6 +337,16 @@ type EventConferenceData struct {
 
 // EventUpdateData is the body for Events.Update. EventID is required; all
 // other fields are optional patches.
+//
+// For an occurrence of a recurring series, set RecurringEventID and
+// UpdateMode. UpdateMode "following" splits the series at the occurrence, and
+// the returned event is the new series, with a new ID.
+//
+// Recurrence replaces the whole rule of a series, and nil keeps the rule.
+// RemoveRecurrence removes it, so the series becomes a single event; combined
+// with a non-nil Recurrence, Events.Update returns a *ValidationError without
+// sending a request. A returned EventRecurrence can be sent back as
+// Recurrence with its Rule method.
 type EventUpdateData struct {
 	Provider         Provider        `json:"provider"`
 	CalendarID       string          `json:"calendarId"`
@@ -279,6 +370,11 @@ type EventUpdateData struct {
 	// ConferenceData holds conference options, e.g. AutoGenerate to create a
 	// provider meeting link.
 	ConferenceData *EventConferenceData `json:"conferenceData,omitempty"`
+	// RemoveRecurrence, when true, removes the recurrence rule of the series:
+	// Events.Update sends "recurrence":null. It is not a JSON field of its own
+	// (json:"-"), and false, the default, sends no recurrence key unless
+	// Recurrence is set. Available from version 1.8.0.
+	RemoveRecurrence bool `json:"-"`
 }
 
 // EventDeleteParams is the input to Events.Delete.
@@ -300,13 +396,14 @@ type SubscribeWebhookParams struct {
 	// Expiration is a provider-specific timestamp (ms epoch).
 	Expiration *int64 `json:"expiration,omitempty"`
 	// SingleEvents is the channel's webhook mode, named like the
-	// EventListParams field. false is series mode: for a Google calendar, a
-	// changed recurring series is delivered as its master event instead of
-	// every occurrence. true delivers every occurrence. Outlook, iCloud and
-	// CalDAV deliver the series master in both modes. When nil (omitted from
-	// the body), the channel keeps the mode of the subscription it replaces,
-	// otherwise the application's setting (set on the dashboard) applies. A
-	// non-boolean value is rejected with a *ValidationError.
+	// EventListParams field. false is series mode: a changed recurring series
+	// is delivered as its master event, followed by its edited occurrences,
+	// instead of every occurrence. true delivers every occurrence on a Google
+	// calendar; Outlook, iCloud and CalDAV deliver the series master only.
+	// When nil (omitted from the body), the channel keeps the mode of the
+	// subscription it replaces, otherwise the application's setting (set on
+	// the dashboard) applies. A non-boolean value is rejected with a
+	// *ValidationError.
 	SingleEvents *bool `json:"singleEvents,omitempty"`
 }
 
@@ -364,7 +461,8 @@ type WebhookDelivery struct {
 // CalendarEvent. Deleted Microsoft, Apple and CalDAV events arrive as
 // placeholders without Original (and, in deliveries sent before Connect 1.6.1,
 // without CalendarID); rely only on ID, Provider, CalendarID and ChangeType for
-// a deleted event.
+// a deleted event. A series master has Recurrence, as in a list with
+// SingleEvents false; a deleted master has none.
 type WebhookEvent struct {
 	CalendarEvent
 	// ChangeType is "created", "updated" or "deleted".
