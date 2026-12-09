@@ -158,10 +158,16 @@ module Mobiscroll
     end
 
     # An event returned by the API. Field set mirrors the Node SDK exactly.
+    #
+    # `recurring_event_id` is set on an occurrence: the ID of its series. `recurrence` (an
+    # EventRecurrence, from version 1.8.0) is set on a series master and nil otherwise. Masters come
+    # from lists with `single_events: false`, `event_ids` lookups with `single_events: false`,
+    # Events#create, Events#update and webhook deliveries. With `update_mode: 'following'` on an
+    # occurrence, Events#update returns the new series, which has a new ID.
     CalendarEvent = Struct.new(
       :provider, :id, :calendar_id, :title, :description, :start, :end_time, :all_day,
       :recurring_event_id, :color, :location, :attendees, :custom, :conference,
-      :conference_data, :availability, :privacy, :status, :last_modified, :link, :original,
+      :conference_data, :availability, :privacy, :status, :last_modified, :link, :original, :recurrence,
       keyword_init: true
     ) do
       def self.from_h(hash)
@@ -169,6 +175,8 @@ module Mobiscroll
 
         attendees = hash['attendees'] || hash[:attendees]
         attendees = attendees.map { |a| Attendee.from_h(a) } if attendees.is_a?(Array)
+        recurrence = hash['recurrence'] || hash[:recurrence]
+        recurrence = recurrence.is_a?(Hash) ? EventRecurrence.from_h(recurrence) : nil
 
         new(
           provider: hash['provider'] || hash[:provider],
@@ -191,15 +199,26 @@ module Mobiscroll
           status: hash['status'] || hash[:status],
           last_modified: hash['lastModified'] || hash[:lastModified],
           link: hash['link'] || hash[:link],
-          original: hash['original'] || hash[:original]
+          original: hash['original'] || hash[:original],
+          recurrence: recurrence
         )
       end
     end
 
-    # iCal-style recurrence rule. `frequency` is one of "DAILY", "WEEKLY",
-    # "MONTHLY", "YEARLY".
+    # A recurrence rule to write, as the `recurrence` of Events#create and Events#update. Every field
+    # means what the same part of an RFC 5545 `RRULE` means, on every provider; a rule a provider
+    # cannot store exactly is rejected with a ValidationError whose `reason` is
+    # 'recurrence_unsupported'.
+    #
+    # `frequency` is one of "DAILY", "WEEKLY", "MONTHLY", "YEARLY" and is required by the API.
+    # `count` (number of occurrences) and `until` (last possible date-time, or a date) cannot both
+    # be set. `by_day` takes weekday codes ("MO".."SU"); in a MONTHLY or YEARLY rule a code can carry
+    # an ordinal, such as "2TU" or "-1FR". `by_set_pos` (from version 1.8.0) picks occurrences from
+    # the set the other `by_` fields select in each period, such as [-1] for the last.
+    # `week_start` (from version 1.8.0) is the first day of the week, "MO" by default.
     RecurrenceRule = Struct.new(
       :frequency, :interval, :count, :until, :by_day, :by_month_day, :by_month,
+      :by_set_pos, :week_start,
       keyword_init: true
     ) do
       def to_wire
@@ -210,6 +229,8 @@ module Mobiscroll
         wire['byDay'] = by_day unless by_day.nil?
         wire['byMonthDay'] = by_month_day unless by_month_day.nil?
         wire['byMonth'] = by_month unless by_month.nil?
+        wire['bySetPos'] = by_set_pos unless by_set_pos.nil?
+        wire['weekStart'] = week_start unless week_start.nil?
         wire
       end
     end
@@ -271,8 +292,10 @@ module Mobiscroll
     # ('created', 'updated' or 'deleted'). `conference` is the raw Hash as delivered (Events#list
     # returns a join-URL String instead). Deleted placeholders lack `original` (and, in deliveries
     # sent before Connect 1.6.1, `calendar_id`); rely only on `id`, `provider`, `calendar_id`,
-    # `change_type`.
-    WebhookEvent = Struct.new(*CalendarEvent.members, :change_type, keyword_init: true) do
+    # `change_type`. A series master has `recurrence`, as in Events#list; a deleted master has none (nil).
+    # `recurrence` is the last member, so the members of 1.7.x keep their order.
+    WebhookEvent = Struct.new(*(CalendarEvent.members - [:recurrence]), :change_type, :recurrence,
+                              keyword_init: true) do
       def self.from_h(hash)
         return nil if hash.nil?
 

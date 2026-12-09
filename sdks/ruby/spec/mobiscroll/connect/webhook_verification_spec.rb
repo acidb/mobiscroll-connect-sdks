@@ -276,6 +276,44 @@ RSpec.describe 'Webhook verification' do
       expect(reason_of { create_client.webhooks.verify_webhook(body, headers) }).to eq('invalid_payload')
     end
 
+    it 'gives a delivered series master its recurrence and a deleted master none' do
+      signing_key = OpenSSL::PKey.generate_key('ED25519')
+      public_key = "whpk_#{[signing_key.public_to_der[-32..]].pack('m0')}"
+      id = 'msg_1'
+      timestamp = valid['now'].to_s
+      rule = { 'frequency' => 'WEEKLY', 'byDay' => ['MO'], 'weekStart' => 'SU',
+               'exceptions' => ['20270322T090000Z'], 'lossy' => true }
+      body = JSON.generate({
+                             'provider' => 'google', 'userId' => 'user_42', 'calendarId' => 'primary',
+                             'changeType' => 'mixed', 'timestamp' => '2027-03-20T10:00:00.000Z',
+                             'events' => [
+                               { 'id' => 's1', 'provider' => 'google', 'calendarId' => 'primary',
+                                 'changeType' => 'updated', 'recurrence' => rule },
+                               { 'id' => 's2', 'provider' => 'google', 'calendarId' => 'primary',
+                                 'changeType' => 'deleted' }
+                             ]
+                           })
+      signature = [signing_key.sign(nil, "#{id}.#{timestamp}.#{body}")].pack('m0')
+      headers = { 'webhook-id' => id, 'webhook-timestamp' => timestamp, 'webhook-signature' => "v1a,#{signature}" }
+      WebMock.stub_request(:get, keys_url).to_return(keys_response([public_key]))
+
+      master, deleted = create_client.webhooks.verify_webhook(body, headers).events
+
+      expect(master).to be_a(Mobiscroll::Connect::WebhookEvent)
+      expect(master.recurrence).to be_a(Mobiscroll::Connect::EventRecurrence)
+      expect(master.recurrence).to have_attributes(frequency: 'WEEKLY', by_day: ['MO'], week_start: 'SU',
+                                                   exceptions: ['20270322T090000Z'], lossy: true)
+      expect(master.change_type).to eq('updated')
+      expect(deleted.recurrence).to be_nil
+      expect(deleted.change_type).to eq('deleted')
+    end
+
+    it 'appends recurrence to the members of CalendarEvent and WebhookEvent' do
+      expect(Mobiscroll::Connect::CalendarEvent.members.last).to eq(:recurrence)
+      expect(Mobiscroll::Connect::WebhookEvent.members.last(2)).to eq(%i[change_type recurrence])
+      expect(Mobiscroll::Connect::WebhookEvent.members).to include(*Mobiscroll::Connect::CalendarEvent.members)
+    end
+
     it 'parses a delivery with a conference object' do
       WebMock.stub_request(:get, keys_url).to_return(keys_response([keys['active']]))
       case_ = vector('delivery: Google events with and without a conference')

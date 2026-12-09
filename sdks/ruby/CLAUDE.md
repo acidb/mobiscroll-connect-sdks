@@ -40,6 +40,7 @@ webhook_verification.rb             Connect.verify_webhook_signature (pure Ed255
                                     WebhookKeyStore (process-wide key cache)
 models.rb                           Value objects (Struct): TokenResponse, Calendar,
                                     CalendarEvent, RecurrenceRule, EventsListResponse, …
+event_recurrence.rb                 EventRecurrence: a series master's rule + exceptions + lossy
 ```
 
 ### Token refresh
@@ -56,7 +57,7 @@ Token merge: `TokenResponse#merged_with` preserves the existing `refresh_token` 
 |---|---|---|
 | 401 / 403 | `AuthenticationError` | — |
 | 404 | `NotFoundError` | — |
-| 400 / 422 | `ValidationError` | `details` |
+| 400 / 422 | `ValidationError` | `details`, `reason` (the body's `code`, e.g. `recurrence_invalid`; `code` stays `VALIDATION_ERROR`) |
 | 429 | `RateLimitError` | `retry_after` (seconds) |
 | 5xx | `ServerError` | `status_code` |
 | Transport | `NetworkError` | `cause` |
@@ -96,6 +97,7 @@ cd minimal-app && bundle exec rackup -p 8080  # demo (needs .env)
 | `lib/mobiscroll/connect/provider.rb` | `Provider` string constants + `ALL` array |
 | `lib/mobiscroll/connect/errors.rb` | Typed errors + `Connect.map_response_error` |
 | `lib/mobiscroll/connect/models.rb` | Value structs with `from_h`/`to_h`/`to_wire` |
+| `lib/mobiscroll/connect/event_recurrence.rb` | `EventRecurrence` (response `recurrence` of a series master; `to_wire` sends it back); split out of `models.rb` for RuboCop's module length |
 | `lib/mobiscroll/connect/api_client.rb` | Faraday HTTP layer; 401 retry; Monitor-based refresh dedup |
 | `lib/mobiscroll/connect/resources/auth.rb` | OAuth flow + connection status + disconnect + revoke |
 | `lib/mobiscroll/connect/resources/calendars.rb` | `Calendars#list` |
@@ -129,6 +131,9 @@ cd minimal-app && bundle exec rackup -p 8080  # demo (needs .env)
 - `generate_auth_url` builds the URL from `config.base_url` — never a hardcoded host.
 - Token exchange sends both `Authorization: Basic` and `CLIENT_ID` headers.
 - `Events#list`'s `calendar_ids` is a `Hash` JSON-encoded into a single `calendarIds` query param.
+- `Events#build_event_body` keeps a present `recurrence`, `nil` included, so `recurrence: nil` is sent as JSON `null` (removes the rule on update); an absent keyword is not sent. A `RecurrenceRule` or `EventRecurrence` goes through `to_wire`; a `recurrence` Hash (String or Symbol keys) has `by_day`, `by_month_day`, `by_month`, `by_set_pos` and `week_start` mapped to the wire names, the wire name wins when both are given, other keys pass through, and the caller's Hash is not modified.
+- `ValidationError#reason` is the body's `code` only when it is a String; its `code` stays `VALIDATION_ERROR`.
+- `CalendarEvent#recurrence` is an `EventRecurrence` only when the response has a Hash `recurrence` (series masters, also in `WebhookEvent`, which copies every `CalendarEvent` member); otherwise nil. Exceptions stay Strings.
 - `CalendarEvent#end_time` maps the wire field `"end"` (avoids the Ruby keyword `end`).
 - Version is sourced from `version.rb`. `scripts/bump-version.sh ruby X.Y.Z` updates it.
 - Release tag format is `ruby-vX.Y.Z`.

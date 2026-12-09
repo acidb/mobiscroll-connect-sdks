@@ -89,6 +89,32 @@ RSpec.describe 'Error mapping' do
     end
   end
 
+  it 'sets reason on ValidationError from a String code, and leaves it nil otherwise' do
+    reason_for = lambda do |body|
+      WebMock.stub_request(:get, "#{MockServer::BASE_URL}/events")
+             .to_return(status: 400, body: JSON.generate(body), headers: { 'Content-Type' => 'application/json' })
+      begin
+        client.events.list
+      rescue Mobiscroll::Connect::ValidationError => e
+        [e.reason, e.code]
+      end
+    end
+
+    expect(reason_for.call({ 'message' => 'bad rule', 'code' => 'recurrence_unsupported' }))
+      .to eq(%w[recurrence_unsupported VALIDATION_ERROR])
+    expect(reason_for.call({ 'message' => 'bad input' })).to eq([nil, 'VALIDATION_ERROR'])
+    expect(reason_for.call({ 'message' => 'bad input', 'code' => 400 })).to eq([nil, 'VALIDATION_ERROR'])
+  end
+
+  it 'keeps the ValidationError constructor backward compatible' do
+    error = Mobiscroll::Connect::ValidationError.new('bad', details: { 'a' => 1 })
+
+    expect(error.reason).to be_nil
+    expect(Mobiscroll::Connect::ValidationError.new.message).to eq('Validation failed')
+    expect(Mobiscroll::Connect::ValidationError.new('x', reason: 'recurrence_invalid').reason)
+      .to eq('recurrence_invalid')
+  end
+
   it 'sets status_code on ServerError' do
     WebMock.stub_request(:get, "#{MockServer::BASE_URL}/events")
            .to_return(

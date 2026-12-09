@@ -42,12 +42,18 @@ module Mobiscroll
       end
     end
 
+    # Raised on 400/422 responses. `details` carries field-level errors.
+    #
+    # `reason` is the API's error code, when the response has one: 'recurrence_invalid' (the
+    # recurrence rule breaks RFC 5545) or 'recurrence_unsupported' (the calendar provider cannot
+    # store the rule); nil otherwise. `code` stays 'VALIDATION_ERROR'.
     class ValidationError < Error
-      attr_reader :details
+      attr_reader :details, :reason
 
-      def initialize(message = 'Validation failed', details: nil)
+      def initialize(message = 'Validation failed', details: nil, reason: nil)
         super(message, code: 'VALIDATION_ERROR')
         @details = details
+        @reason = reason
       end
     end
 
@@ -114,7 +120,8 @@ module Mobiscroll
         NotFoundError.new(message)
       when 400, 422
         details = body.is_a?(Hash) ? (body['details'] || body[:details]) : nil
-        ValidationError.new(message, details: details)
+        reason = body.is_a?(Hash) ? (body['code'] || body[:code]) : nil
+        ValidationError.new(message, details: details, reason: reason.is_a?(String) ? reason : nil)
       when 429
         retry_after = headers && (headers['retry-after'] || headers['Retry-After'])
         retry_after_int = retry_after&.to_i

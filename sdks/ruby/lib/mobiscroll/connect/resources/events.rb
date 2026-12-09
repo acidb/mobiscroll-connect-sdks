@@ -16,6 +16,12 @@ module Mobiscroll
           conferenceData: :conference_data
         }.freeze
 
+        # The snake_case spelling of a `recurrence` Hash key and the API's name for it.
+        RECURRENCE_WIRE_KEYS = {
+          'by_day' => 'byDay', 'by_month_day' => 'byMonthDay', 'by_month' => 'byMonth',
+          'by_set_pos' => 'bySetPos', 'week_start' => 'weekStart'
+        }.freeze
+
         # Lists calendar events.
         #
         # `single_events` (default true) expands recurring events into occurrences; false returns the
@@ -40,6 +46,9 @@ module Mobiscroll
         # A `next_page_token` from such a request is only valid with the same `event_ids`,
         # `single_events`, `include_cancelled`, `start` and `end` (anything else raises
         # ValidationError).
+        #
+        # A series master (with `single_events: false`) has `recurrence`, an EventRecurrence, from
+        # version 1.8.0; occurrences and single events have nil.
         #
         # Returns an EventsListResponse: the events of this page, `page_size`, `next_page_token` when
         # more events follow, and `info` when set.
@@ -71,6 +80,19 @@ module Mobiscroll
           EventsListResponse.from_h(parsed)
         end
 
+        # Creates an event.
+        #
+        # `recurrence` creates a recurring series: a RecurrenceRule, an EventRecurrence, or a Hash with
+        # the API's field names (`byDay`, `bySetPos`, `weekStart`, ...) or their snake_case forms
+        # (`by_day`, `by_set_pos`, `week_start`, ...), String or Symbol keys. When a Hash has both
+        # forms of a field, the API's name wins. `week_start` and `by_set_pos` are available from
+        # version 1.8.0. The returned master has `recurrence`.
+        #
+        #   client.events.create(
+        #     provider: 'google', calendar_id: 'primary', title: 'Review',
+        #     start: '2027-03-09T10:00:00Z', end: '2027-03-09T11:00:00Z',
+        #     recurrence: { frequency: 'MONTHLY', by_day: %w[2TU], week_start: 'SU', count: 6 }
+        #   )
         def create(provider:, calendar_id:, title:, start:, end:, **opts)
           end_time = binding.local_variable_get(:end)
           body = build_event_body(opts.merge(
@@ -84,6 +106,17 @@ module Mobiscroll
           CalendarEvent.from_h(parsed)
         end
 
+        # Updates an event.
+        #
+        # `recurrence` replaces the whole rule of a series; a changed rule keeps the exceptions that
+        # still fall on it. Leave the keyword out to keep the rule; `recurrence: nil` removes it (the
+        # series becomes a single event) and is sent as JSON `null`. A recurrence returned by the API
+        # (EventRecurrence) can be sent back, and a Hash takes the same keys as in #create.
+        #
+        # For an occurrence (`event_id`) of the series `recurring_event_id`, `update_mode` is 'this'
+        # (the occurrence), 'all' (the whole series) or 'following': the series is split, the
+        # occurrences from this one on become a new series with a new ID, and the returned event is
+        # that new series.
         def update(provider:, calendar_id:, event_id:, **opts)
           body = build_event_body(opts.merge(
                                     provider: provider,
@@ -127,10 +160,9 @@ module Mobiscroll
           body['privacy'] = params[:privacy] if params.key?(:privacy)
           body['status'] = params[:status] if params.key?(:status)
 
-          if params.key?(:recurrence)
-            body['recurrence'] =
-              params[:recurrence].is_a?(RecurrenceRule) ? params[:recurrence].to_wire : params[:recurrence]
-          end
+          # A recurrence that is present stays in the body, nil included: it is sent as JSON null,
+          # which removes the rule on update. Only an absent keyword is not sent.
+          body['recurrence'] = recurrence_wire(params[:recurrence]) if params.key?(:recurrence)
 
           body['attendees'] = Array(params[:attendees]).map { |a| attendee_email(a) } if params.key?(:attendees)
 
@@ -138,6 +170,28 @@ module Mobiscroll
           body['conferenceData'] = params[:conference_data] if params.key?(:conference_data)
           body['custom'] = params[:custom] if params.key?(:custom)
           body
+        end
+
+        # A RecurrenceRule or EventRecurrence goes through its to_wire; a Hash has its snake_case keys
+        # mapped to the wire names (the wire name wins when both are given, other keys pass through);
+        # anything else, nil included, is sent as given. The caller's Hash is not modified.
+        def recurrence_wire(recurrence)
+          case recurrence
+          when RecurrenceRule, EventRecurrence then recurrence.to_wire
+          when Hash then map_recurrence_keys(recurrence)
+          else recurrence
+          end
+        end
+
+        def map_recurrence_keys(rule)
+          given = rule.keys.map(&:to_s)
+          rule.each_with_object({}) do |(key, value), out|
+            name = key.to_s
+            wire = RECURRENCE_WIRE_KEYS[name]
+            if wire.nil? then out[name] = value
+            elsif !given.include?(wire) then out[wire] = value
+            end
+          end
         end
 
         # The API takes attendees as email strings; an Attendee or a Hash is reduced to its email.

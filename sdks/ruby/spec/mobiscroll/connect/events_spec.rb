@@ -242,6 +242,165 @@ RSpec.describe Mobiscroll::Connect::Resources::Events do
     end
   end
 
+  describe 'recurrence' do
+    let(:master) do
+      {
+        'provider' => 'microsoft', 'id' => 'series1', 'calendarId' => 'cal1', 'title' => 'Standup',
+        'start' => '2027-03-16T08:00:00Z', 'end' => '2027-03-16T08:15:00Z', 'allDay' => false,
+        'recurrence' => {
+          'frequency' => 'MONTHLY', 'interval' => 1, 'byDay' => ['TU'], 'bySetPos' => [-1],
+          'weekStart' => 'MO', 'exceptions' => ['20270427T080000Z'], 'lossy' => false
+        }
+      }
+    end
+    let(:base) do
+      { provider: 'google', calendar_id: 'cal1', title: 'Review',
+        start: '2027-03-09T10:00:00Z', end: '2027-03-09T11:00:00Z' }
+    end
+    let(:update_base) { { provider: 'microsoft', calendar_id: 'cal1', event_id: 'series1' } }
+    let(:weekdays) { %w[MO TU WE TH FR] }
+    let(:last_weekday) { { 'frequency' => 'MONTHLY', 'byDay' => weekdays, 'bySetPos' => [-1] } }
+
+    def stub_write(method, status = 200, body = master)
+      sent = []
+      WebMock.stub_request(method, "#{MockServer::BASE_URL}/event")
+             .with { |req| sent << req.body }
+             .to_return(status: status, body: JSON.generate(body), headers: { 'Content-Type' => 'application/json' })
+      sent
+    end
+
+    it 'sends week_start, by_set_pos and an ordinal by_day from a Hash with the API names' do
+      sent = stub_write(:post, 201)
+
+      client.events.create(**base, recurrence: { 'frequency' => 'MONTHLY', 'byDay' => ['2TU'],
+                                                 'weekStart' => 'SU', 'count' => 6 })
+
+      expect(JSON.parse(sent.last)['recurrence'])
+        .to eq({ 'frequency' => 'MONTHLY', 'byDay' => ['2TU'], 'weekStart' => 'SU', 'count' => 6 })
+    end
+
+    it 'maps the snake_case keys of a recurrence Hash, with Symbol or String keys' do
+      sent = stub_write(:post, 201)
+
+      client.events.create(**base, recurrence: { frequency: 'MONTHLY', by_day: weekdays, by_set_pos: [-1] })
+      expect(JSON.parse(sent.last)['recurrence']).to eq(last_weekday)
+
+      rule = { 'frequency' => 'YEARLY', 'by_month' => [3], 'by_month_day' => [9], 'week_start' => 'SU',
+               'by_day' => ['-1FR'], 'custom' => 1 }
+      client.events.create(**base, recurrence: rule)
+      expect(JSON.parse(sent.last)['recurrence']).to eq(
+        { 'frequency' => 'YEARLY', 'byMonth' => [3], 'byMonthDay' => [9], 'weekStart' => 'SU',
+          'byDay' => ['-1FR'], 'custom' => 1 }
+      )
+    end
+
+    it 'keeps the API name when a Hash has both forms of a field, and does not modify the Hash' do
+      sent = stub_write(:post, 201)
+      rule = { frequency: 'WEEKLY', by_day: ['MO'], 'byDay' => ['TU'] }
+      copy = rule.dup
+
+      client.events.create(**base, recurrence: rule)
+
+      expect(JSON.parse(sent.last)['recurrence']).to eq({ 'frequency' => 'WEEKLY', 'byDay' => ['TU'] })
+      expect(rule).to eq(copy)
+      expect(rule.keys).to eq(copy.keys)
+    end
+
+    it 'sends week_start and by_set_pos of a RecurrenceRule' do
+      sent = stub_write(:post, 201)
+      rule = Mobiscroll::Connect::RecurrenceRule.new(frequency: 'MONTHLY', by_day: weekdays,
+                                                     by_set_pos: [-1], week_start: 'SU')
+
+      client.events.create(**base, recurrence: rule)
+
+      expect(JSON.parse(sent.last)['recurrence'])
+        .to eq(last_weekday.merge('weekStart' => 'SU'))
+    end
+
+    it 'returns the recurrence of a series master with exceptions and lossy, and nil on an occurrence' do
+      occurrence = event_fixture.merge('id' => 'occ1', 'recurringEventId' => 'series1')
+      MockServer.stub_json(:get, '/events', { 'events' => [master, occurrence], 'pageSize' => 50 })
+
+      series, occ = client.events.list(single_events: false).events
+
+      expect(series.recurrence).to be_a(Mobiscroll::Connect::EventRecurrence)
+      expect(series.recurrence).to have_attributes(
+        frequency: 'MONTHLY', interval: 1, by_day: ['TU'], by_set_pos: [-1], week_start: 'MO',
+        exceptions: ['20270427T080000Z'], lossy: false, count: nil, until: nil
+      )
+      expect(occ.recurrence).to be_nil
+      expect(occ.recurring_event_id).to eq('series1')
+    end
+
+    it 'reads a recurrence without frequency or exceptions, and one with Symbol keys' do
+      sub_daily = Mobiscroll::Connect::EventRecurrence.from_h({ 'lossy' => true })
+      expect(sub_daily).to have_attributes(frequency: nil, exceptions: [], lossy: true)
+
+      symbols = Mobiscroll::Connect::EventRecurrence.from_h({ frequency: 'DAILY', byDay: ['MO'], future: 1 })
+      expect(symbols).to have_attributes(frequency: 'DAILY', by_day: ['MO'], exceptions: [], lossy: false)
+      expect(Mobiscroll::Connect::EventRecurrence.from_h(nil)).to be_nil
+    end
+
+    it 'sends recurrence: nil as JSON null on update' do
+      sent = stub_write(:put, 200, master.except('recurrence'))
+
+      updated = client.events.update(**update_base, recurrence: nil)
+
+      expect(sent.last.delete(' ')).to include('"recurrence":null')
+      expect(JSON.parse(sent.last)).to have_key('recurrence')
+      expect(updated.recurrence).to be_nil
+    end
+
+    it 'does not send recurrence on update when the keyword is absent' do
+      sent = stub_write(:put)
+
+      client.events.update(**update_base, title: 'New title')
+
+      expect(JSON.parse(sent.last)).not_to have_key('recurrence')
+    end
+
+    it 'sends a returned recurrence back on update' do
+      sent = stub_write(:put)
+      listed = Mobiscroll::Connect::EventRecurrence.from_h(master['recurrence'])
+
+      client.events.update(**update_base, recurrence: listed)
+
+      expect(JSON.parse(sent.last)['recurrence']).to eq(master['recurrence'])
+    end
+
+    it 'leaves out the nil fields of EventRecurrence#to_wire but always sends exceptions and lossy' do
+      rule = Mobiscroll::Connect::EventRecurrence.new(frequency: 'DAILY', count: 3)
+
+      expect(rule.to_wire).to eq({ 'frequency' => 'DAILY', 'count' => 3, 'exceptions' => [], 'lossy' => false })
+    end
+
+    it 'returns the new series for update_mode: following' do
+      sent = stub_write(:put, 200, master.merge('id' => 'series2', 'title' => 'Standup (new)'))
+
+      result = client.events.update(
+        provider: 'microsoft', calendar_id: 'cal1', event_id: 'occurrence3',
+        recurring_event_id: 'series1', update_mode: 'following', title: 'Standup (new)'
+      )
+
+      expect(result.id).to eq('series2')
+      expect(result.recurrence.frequency).to eq('MONTHLY')
+      expect(JSON.parse(sent.last)).to include('updateMode' => 'following', 'recurringEventId' => 'series1')
+    end
+
+    it 'exposes the API error code of a rejected rule as ValidationError#reason' do
+      body = { 'message' => 'count and until cannot both be set', 'code' => 'recurrence_invalid' }
+      MockServer.stub_json(:post, '/event', body, status: 400)
+
+      expect do
+        client.events.create(**base, recurrence: { frequency: 'DAILY', count: 3, until: '20271231T235959Z' })
+      end.to raise_error(Mobiscroll::Connect::ValidationError) { |e|
+        expect(e.reason).to eq('recurrence_invalid')
+        expect(e.code).to eq('VALIDATION_ERROR')
+        expect(e.message).to eq('count and until cannot both be set')
+      }
+    end
+  end
+
   describe 'wire-spelled fields' do
     it 'sends conferenceData, allDay, recurringEventId and updateMode passed in camelCase' do
       sent = nil
