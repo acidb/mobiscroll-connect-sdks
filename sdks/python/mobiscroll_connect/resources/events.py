@@ -117,14 +117,31 @@ class Events:
 
     def create(self, event: Mapping[str, Any]) -> CalendarEvent:
         """Create an event. Required keys: ``provider``, ``calendar_id`` (or
-        ``calendarId``), ``title``, ``start``, ``end``."""
+        ``calendarId``), ``title``, ``start``, ``end``.
+
+        ``recurrence`` creates a recurring series: a :class:`~mobiscroll_connect.RecurrenceRule`
+        dict with the API's field names or their snake_case forms, e.g.
+        ``{"frequency": "MONTHLY", "byDay": ["2TU"], "weekStart": "SU", "count": 6}``. The returned master has ``recurrence``.
+        """
         payload = build_event_payload(event)
         response = self._api.post("event", json=payload)
         return extract_written_event(response, "create")
 
     def update(self, event: Mapping[str, Any]) -> CalendarEvent:
         """Update an event. Required keys: ``provider``, ``calendar_id``,
-        ``event_id``."""
+        ``event_id``.
+
+        ``recurrence`` replaces the whole rule of a series; a changed rule keeps the
+        exceptions that still fall on it. Leave the key out to keep the rule; ``None``
+        removes it (the series becomes a single event) and is sent as JSON ``null``. A
+        recurrence returned by the API (:class:`~mobiscroll_connect.EventRecurrence`) can be
+        sent back.
+
+        For an occurrence (``event_id``) of the series ``recurring_event_id``,
+        ``update_mode`` is ``"this"`` (the occurrence), ``"all"`` (the whole series) or
+        ``"following"``: the series is split, the occurrences from this one on become a new
+        series with a new ID, and the returned event is that new series.
+        """
         payload = build_event_payload(event)
         response = self._api.put("event", json=payload)
         return extract_written_event(response, "update")

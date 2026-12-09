@@ -8,6 +8,7 @@ import respx
 from mobiscroll_connect import (
     AuthenticationError,
     CalendarPermissionError,
+    EventRecurrence,
     MobiscrollConnectClient,
     ServerError,
     TokenResponse,
@@ -287,3 +288,151 @@ def test_events_iter_all_passes_event_ids_and_include_cancelled(client):
         params = parse_qs(urlparse(str(call.request.url)).query)
         assert json.loads(params["eventIds"][0]) == {"google": {"c": ["1", "2"]}}
         assert params["includeCancelled"] == ["true"]
+
+
+MASTER = {
+    "provider": "microsoft", "id": "series1", "calendarId": "cal1", "title": "Standup",
+    "start": "2027-03-16T08:00:00Z", "end": "2027-03-16T08:15:00Z", "allDay": False,
+    "recurrence": {
+        "frequency": "MONTHLY", "interval": 1, "byDay": ["TU"], "bySetPos": [-1],
+        "weekStart": "MO", "exceptions": ["20270427T080000Z"], "lossy": False,
+    },
+}
+
+EVENTS_URL = "https://connect.mobiscroll.com/api/event"
+
+
+def _request_json(route) -> dict:
+    return json.loads(route.calls.last.request.read())
+
+
+@respx.mock
+def test_create_sends_week_start_by_set_pos_and_ordinal_by_day(client):
+    route = respx.post(EVENTS_URL).mock(return_value=httpx.Response(201, json=MASTER))
+    base = {
+        "provider": "google", "calendarId": "cal1", "title": "Review",
+        "start": "2027-03-09T10:00:00Z", "end": "2027-03-09T11:00:00Z",
+    }
+
+    client.events.create({
+        **base, "recurrence": {"frequency": "MONTHLY", "byDay": ["2TU"], "weekStart": "SU", "count": 6},
+    })
+    assert _request_json(route)["recurrence"] == {
+        "frequency": "MONTHLY", "byDay": ["2TU"], "weekStart": "SU", "count": 6,
+    }
+
+    client.events.create({
+        **base,
+        "recurrence": {"frequency": "MONTHLY", "byDay": ["MO", "TU", "WE", "TH", "FR"], "bySetPos": [-1]},
+    })
+    assert _request_json(route)["recurrence"] == {
+        "frequency": "MONTHLY", "byDay": ["MO", "TU", "WE", "TH", "FR"], "bySetPos": [-1],
+    }
+
+    client.events.create({
+        **base,
+        "recurrence": {"frequency": "MONTHLY", "by_day": ["MO", "TU", "WE", "TH", "FR"], "by_set_pos": [-1]},
+    })
+    assert _request_json(route)["recurrence"] == {
+        "frequency": "MONTHLY", "byDay": ["MO", "TU", "WE", "TH", "FR"], "bySetPos": [-1],
+    }
+
+
+@respx.mock
+def test_list_returns_the_recurrence_of_a_series_master_with_exceptions_and_lossy(client):
+    occurrence = {
+        "provider": "microsoft", "id": "occ1", "calendarId": "cal1", "title": "Standup",
+        "start": "2027-04-27T08:00:00Z", "end": "2027-04-27T08:15:00Z", "recurringEventId": "series1",
+    }
+    respx.get("https://connect.mobiscroll.com/api/events").mock(
+        return_value=httpx.Response(200, json={"events": [MASTER, occurrence]})
+    )
+
+    result = client.events.list(single_events=False)
+
+    recurrence = result.events[0].recurrence
+    assert recurrence is not None
+    assert recurrence.frequency == "MONTHLY"
+    assert recurrence.by_day == ["TU"]
+    assert recurrence.by_set_pos == [-1]
+    assert recurrence.week_start == "MO"
+    assert recurrence.exceptions == ["20270427T080000Z"]
+    assert recurrence.lossy is False
+    assert result.events[1].recurrence is None
+    assert result.events[1].recurring_event_id == "series1"
+
+
+@respx.mock
+def test_update_with_recurrence_none_sends_json_null(client):
+    route = respx.put(EVENTS_URL).mock(
+        return_value=httpx.Response(200, json={k: v for k, v in MASTER.items() if k != "recurrence"})
+    )
+
+    updated = client.events.update({
+        "provider": "microsoft", "calendar_id": "cal1", "event_id": "series1", "recurrence": None,
+    })
+
+    assert _request_json(route) == {
+        "provider": "microsoft", "calendarId": "cal1", "eventId": "series1", "recurrence": None,
+    }
+    assert b'"recurrence":null' in route.calls.last.request.read().replace(b" ", b"")
+    assert updated.recurrence is None
+
+
+@respx.mock
+def test_update_without_recurrence_does_not_send_it(client):
+    route = respx.put(EVENTS_URL).mock(return_value=httpx.Response(200, json=MASTER))
+
+    client.events.update({"provider": "microsoft", "calendar_id": "cal1", "event_id": "series1", "title": "y"})
+
+    assert "recurrence" not in _request_json(route)
+
+
+@respx.mock
+def test_a_returned_recurrence_can_be_sent_back_on_update(client):
+    route = respx.put(EVENTS_URL).mock(return_value=httpx.Response(200, json=MASTER))
+    listed = EventRecurrence.from_dict(MASTER["recurrence"])
+
+    client.events.update({
+        "provider": "microsoft", "calendar_id": "cal1", "event_id": "series1", "recurrence": listed,
+    })
+
+    assert _request_json(route)["recurrence"] == MASTER["recurrence"]
+
+
+@respx.mock
+def test_update_following_returns_the_new_series(client):
+    route = respx.put(EVENTS_URL).mock(
+        return_value=httpx.Response(200, json={**MASTER, "id": "series2", "title": "Standup (new)"})
+    )
+
+    result = client.events.update({
+        "provider": "microsoft", "calendar_id": "cal1", "event_id": "occurrence3",
+        "recurring_event_id": "series1", "update_mode": "following", "title": "Standup (new)",
+    })
+
+    assert result.id == "series2"
+    assert result.recurrence is not None
+    body = _request_json(route)
+    assert body["updateMode"] == "following"
+    assert body["recurringEventId"] == "series1"
+
+
+@respx.mock
+def test_recurrence_400_maps_to_validation_error_with_reason(client):
+    respx.post(EVENTS_URL).mock(
+        return_value=httpx.Response(
+            400, json={"message": "count and until cannot both be set", "code": "recurrence_invalid"}
+        )
+    )
+
+    with pytest.raises(ValidationError) as exc_info:
+        client.events.create({
+            "provider": "google", "calendar_id": "cal1", "title": "x",
+            "start": "2027-03-09T10:00:00Z", "end": "2027-03-09T11:00:00Z",
+            "recurrence": {"frequency": "DAILY", "count": 3, "until": "20271231T235959Z"},
+        })
+
+    assert exc_info.value.reason == "recurrence_invalid"
+    assert exc_info.value.code == "VALIDATION_ERROR"
+    assert str(exc_info.value) == "count and until cannot both be set"

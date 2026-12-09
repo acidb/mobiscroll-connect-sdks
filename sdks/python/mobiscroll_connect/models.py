@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 
 class Provider(str, Enum):
@@ -118,9 +118,123 @@ class EventAttendee:
         )
 
 
+RecurrenceFrequency = Literal["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]
+
+RecurrenceWeekday = Literal["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+class RecurrenceRule(TypedDict, total=False):
+    """A recurrence rule to write, as the ``recurrence`` of ``events.create()`` and
+    ``events.update()``. The keys are the API's field names; their snake_case forms (``by_set_pos``,
+    ``week_start``, ...) are accepted too and sent under the API's names. Every field means what the
+    same part of an RFC 5545 ``RRULE`` means, on every provider; a rule a provider cannot
+    store exactly is rejected with a :class:`~mobiscroll_connect.ValidationError` whose
+    ``reason`` is ``"recurrence_unsupported"``. ``frequency`` is required by the API.
+
+    ``count``: number of occurrences, not together with ``until``. ``until``: last possible
+    date-time, ``YYYYMMDDTHHMMSSZ`` in UTC, or a date, ``YYYYMMDD``, not together with
+    ``count``. ``byDay``: weekday codes; in a ``MONTHLY`` or ``YEARLY`` rule a code can carry
+    an ordinal, e.g. ``"2TU"`` or ``"-1FR"``. ``bySetPos``: positions that pick occurrences
+    from the set the other ``by`` fields select in each period, e.g. ``[-1]`` for the last.
+    ``weekStart``: the first day of the week, default ``"MO"``.
+    """
+
+    frequency: RecurrenceFrequency
+    interval: int
+    count: int
+    until: str
+    byDay: list[str]
+    byMonthDay: list[int]
+    byMonth: list[int]
+    bySetPos: list[int]
+    weekStart: RecurrenceWeekday
+
+
+@dataclass(frozen=True)
+class EventRecurrence:
+    """The rule of a recurring series as the API returns it, on series masters (``recurrence``
+    of a :class:`CalendarEvent`). Occurrences have none; their ``recurring_event_id`` names
+    the series.
+
+    It can be sent back as the ``recurrence`` of ``events.update()``: the same rule leaves
+    the series and its exceptions untouched, and ``exceptions`` is ignored on write.
+
+    ``frequency`` is ``None`` for a rule repeating more often than daily (made outside
+    Connect); ``lossy`` is then ``True``.
+
+    ``exceptions``: the original start of every deleted or changed occurrence of the whole
+    series, ``YYYYMMDDTHHMMSSZ`` in UTC (UTC midnight for an all-day series), ascending, kept
+    as the strings the API sends; ``[]`` when there are none.
+
+    ``lossy``: ``True`` when the provider's rule has a part no field describes (the full
+    rule is in the event's ``original``), or when ``exceptions`` may be incomplete because
+    the series could not be read. Updating with a recurrence whose ``lossy`` is ``True`` is
+    rejected with a :class:`~mobiscroll_connect.ValidationError`.
+    """
+
+    frequency: str | None = None
+    interval: int | None = None
+    count: int | None = None
+    until: str | None = None
+    by_day: list[str] | None = None
+    by_month_day: list[int] | None = None
+    by_month: list[int] | None = None
+    by_set_pos: list[int] | None = None
+    week_start: str | None = None
+    exceptions: list[str] = field(default_factory=list)
+    lossy: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """The rule in the API's wire format; fields that are ``None`` are left out."""
+        wire = {
+            "frequency": self.frequency,
+            "interval": self.interval,
+            "count": self.count,
+            "until": self.until,
+            "byDay": self.by_day,
+            "byMonthDay": self.by_month_day,
+            "byMonth": self.by_month,
+            "bySetPos": self.by_set_pos,
+            "weekStart": self.week_start,
+        }
+        out = {k: v for k, v in wire.items() if v is not None}
+        out["exceptions"] = list(self.exceptions)
+        out["lossy"] = self.lossy
+        return out
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EventRecurrence:
+        def _list(key: str) -> list[Any] | None:
+            raw = data.get(key)
+            return list(raw) if isinstance(raw, list) else None
+
+        exceptions = _list("exceptions")
+        return cls(
+            frequency=data.get("frequency"),
+            interval=data.get("interval"),
+            count=data.get("count"),
+            until=data.get("until"),
+            by_day=_list("byDay"),
+            by_month_day=_list("byMonthDay"),
+            by_month=_list("byMonth"),
+            by_set_pos=_list("bySetPos"),
+            week_start=data.get("weekStart"),
+            exceptions=[str(e) for e in exceptions] if exceptions is not None else [],
+            lossy=bool(data.get("lossy", False)),
+        )
+
+
 @dataclass(frozen=True)
 class CalendarEvent:
-    """An event from any calendar provider."""
+    """An event from any calendar provider.
+
+    ``recurring_event_id`` is set on an occurrence: the ID of its series. ``recurrence`` is
+    set on a series master: its rule, with ``exceptions`` and ``lossy``. Masters come from
+    lists with ``single_events=False``, ``event_ids`` lookups with ``single_events=False``,
+    ``events.create()``, ``events.update()`` and webhook deliveries. With
+    ``update_mode="following"`` on an occurrence, ``events.update()`` returns the new series,
+    which has a new ID.
+    """
 
     provider: str
     id: str
@@ -143,6 +257,7 @@ class CalendarEvent:
     description: str | None = None
     conference_data: Mapping[str, Any] | None = None
     last_modified: str | None = None
+    recurrence: EventRecurrence | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CalendarEvent:
@@ -153,6 +268,8 @@ class CalendarEvent:
                 EventAttendee.from_dict(a) if isinstance(a, Mapping) else EventAttendee(email=str(a))
                 for a in attendees_raw
             ]
+
+        recurrence_raw = data.get("recurrence")
 
         return cls(
             provider=_require(data, "provider"),
@@ -176,6 +293,9 @@ class CalendarEvent:
             description=data.get("description"),
             conference_data=data.get("conferenceData"),
             last_modified=data.get("lastModified"),
+            recurrence=EventRecurrence.from_dict(recurrence_raw)
+            if isinstance(recurrence_raw, Mapping)
+            else None,
         )
 
 
@@ -391,6 +511,8 @@ class WebhookEvent(CalendarEvent):
     (``url``, ``provider``, ``meetingProvider``, ``data``, with the wire keys as sent) where
     ``events.list()`` returns the join URL as a string, and it is ``None`` when the delivery
     omits it or sends null.
+
+    A series master has ``recurrence``, as in ``events.list()``; a deleted master has none.
     """
 
     conference: Mapping[str, Any] | None = None  # type: ignore[assignment]

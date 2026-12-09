@@ -49,7 +49,9 @@ AsyncMobiscrollConnectClient   — async counterpart; identical public API, all 
 
 Config                         — frozen dataclass: client_id, client_secret, redirect_uri, base_url, timeout, webhook_public_key
 TokenResponse                  — frozen dataclass: access_token, token_type, expires_in, refresh_token
-CalendarEvent                  — frozen dataclass for API event responses
+CalendarEvent                  — frozen dataclass for API event responses; `recurrence` is an EventRecurrence on series masters
+EventRecurrence                — frozen dataclass: a series master's rule + exceptions (strings) + lossy; `to_dict()` gives the wire format, so a returned one can be sent back
+RecurrenceRule                 — TypedDict (wire keys) documenting the `recurrence` input of events.create()/update()
 EventsListResponse             — frozen dataclass wrapping list[CalendarEvent] + pagination; iterable
 Calendar                       — frozen dataclass for calendar list entries
 ConnectionStatusResponse       — frozen dataclass for /oauth/connection-status
@@ -60,7 +62,7 @@ WebhookDelivery                — frozen dataclass for a verified delivery; eve
 Exceptions:
   MobiscrollConnectError       — base; .message and .code
   AuthenticationError          — 401/403
-  ValidationError              — 400/422; .details
+  ValidationError              — 400/422; .details, .reason (the API's `code`, e.g. recurrence_invalid; .code stays VALIDATION_ERROR)
   NotFoundError                — 404
   RateLimitError               — 429; .retry_after
   ServerError                  — 5xx; .status_code
@@ -68,7 +70,7 @@ Exceptions:
   WebhookVerificationError     — webhook delivery failed verification; .reason
 
 _internal/errors.py            — map_response_error, map_transport_error (pure functions, shared by sync+async)
-_internal/payloads.py          — build_list_events_query, build_event_payload, build_delete_query (pure, shared)
+_internal/payloads.py          — build_list_events_query, build_event_payload, build_recurrence_payload, build_delete_query (pure, shared)
 _internal/webhook_keys.py      — WebhookKeyStore: process-wide webhook key cache (shared by sync+async)
 webhook_verification.py        — verify_webhook_signature (pure Ed25519 v1a check), parse_webhook_delivery
 ```
@@ -165,6 +167,7 @@ python app.py
 - `auth.revoke` posts with `refresh_on_401=False` so it can never mint new tokens, has no legacy-route fallback, and calls `clear_credentials()` only when it revoked the stored token (no argument).
 - Token merge on refresh: `refresh_token = new_tokens.refresh_token or current.refresh_token`.
 - `build_list_events_query` caps `page_size` at 1000 and serialises `single_events` as `"true"`/`"false"` strings (not booleans) — it goes into a URL query string.
+- `build_event_payload` passes keys through unchanged, so `"recurrence": None` stays in the update body and is sent as JSON `null` (removes the rule); an absent key is not sent. An `EventRecurrence` value is serialized with `to_dict()`; a `recurrence` dict goes through `build_recurrence_payload`, which maps `by_day`, `by_month_day`, `by_month`, `by_set_pos` and `week_start` to the wire names (the wire name wins when both are given) and passes other keys through.
 - `CalendarEvent.from_dict` raises `ValueError` for missing required fields (`provider`, `id`, `calendarId`).
 - All HTTP verbs set `Authorization: Bearer {token}` headers — never embed tokens in query strings or bodies.
 - `on_tokens_refreshed` callback exceptions are swallowed — persistence failures must not break the refresh path.

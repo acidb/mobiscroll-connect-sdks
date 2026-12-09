@@ -259,3 +259,27 @@ async def test_async_subscribe_webhook_single_events(async_client):
     response = await async_client.webhooks.subscribe_webhook("google", "work@company.com")
     assert route.calls.last.request.content == b'{"provider":"google","calendarId":"work@company.com"}'
     assert response.single_events is None
+
+
+@respx.mock
+async def test_async_update_with_recurrence_none_sends_json_null_and_absent_is_not_sent(async_client):
+    route = respx.put("https://connect.mobiscroll.com/api/event").mock(
+        return_value=httpx.Response(200, json={
+            "provider": "google", "id": "e1", "calendarId": "primary", "title": "x",
+            "start": "2027-03-09T10:00:00Z", "end": "2027-03-09T11:00:00Z",
+        })
+    )
+
+    await async_client.events.update({"provider": "google", "calendar_id": "primary", "event_id": "e1", "recurrence": None})
+    assert json.loads(route.calls.last.request.read())["recurrence"] is None
+
+    await async_client.events.update({"provider": "google", "calendar_id": "primary", "event_id": "e1", "title": "y"})
+    assert "recurrence" not in json.loads(route.calls.last.request.read())
+
+    await async_client.events.update({
+        "provider": "google", "calendar_id": "primary", "event_id": "e1",
+        "recurrence": {"frequency": "WEEKLY", "by_day": ["MO"], "week_start": "SU"},
+    })
+    assert json.loads(route.calls.last.request.read())["recurrence"] == {
+        "frequency": "WEEKLY", "byDay": ["MO"], "weekStart": "SU",
+    }

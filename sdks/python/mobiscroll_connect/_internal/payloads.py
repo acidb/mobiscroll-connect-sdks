@@ -11,9 +11,19 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any, Union
 
+from ..models import EventRecurrence
+
 DateLike = Union[datetime, str]
 
 _LIST_QUERY_KEYS_PASSTHROUGH = ("provider", "calendarId", "eventId", "recurringEventId", "deleteMode")
+
+_RECURRENCE_SNAKE_TO_CAMEL = {
+    "by_day": "byDay",
+    "by_month_day": "byMonthDay",
+    "by_month": "byMonth",
+    "by_set_pos": "bySetPos",
+    "week_start": "weekStart",
+}
 
 
 def format_datetime(value: DateLike) -> str:
@@ -72,6 +82,12 @@ def build_event_payload(event: Mapping[str, Any]) -> dict[str, Any]:
 
     Accepts both wire-format keys (``calendarId``, ``allDay``) and Pythonic ones
     (``calendar_id``, ``all_day``). Datetime fields are formatted to ISO 8601.
+
+    ``recurrence`` is a dict with the API's field names (``bySetPos``) or their snake_case
+    forms (``by_set_pos``), or an :class:`~mobiscroll_connect.EventRecurrence` returned by the
+    API; both are sent in the wire format. When a dict has both forms of a field, the API's
+    name wins. A ``recurrence`` of ``None`` that is present stays in the payload and is sent
+    as JSON ``null``, which removes the rule on update; only absent keys are not sent.
     """
     snake_to_camel = {
         "calendar_id": "calendarId",
@@ -88,10 +104,29 @@ def build_event_payload(event: Mapping[str, Any]) -> dict[str, Any]:
         out_key = snake_to_camel.get(key, key)
         if out_key in ("start", "end") and value is not None:
             payload[out_key] = format_datetime(value)
+        elif out_key == "recurrence" and isinstance(value, EventRecurrence):
+            payload[out_key] = value.to_dict()
+        elif out_key == "recurrence" and isinstance(value, Mapping):
+            payload[out_key] = build_recurrence_payload(value)
         else:
             payload[out_key] = value
 
     return payload
+
+
+def build_recurrence_payload(rule: Mapping[str, Any]) -> dict[str, Any]:
+    """Map the snake_case keys of a recurrence dict to the API's names; other keys pass through.
+
+    A key given in both forms keeps the value under the API's name.
+    """
+    out: dict[str, Any] = {}
+    for key, value in rule.items():
+        wire_key = _RECURRENCE_SNAKE_TO_CAMEL.get(key)
+        if wire_key is None:
+            out[key] = value
+        elif wire_key not in rule:
+            out[wire_key] = value
+    return out
 
 
 def build_delete_query(params: Mapping[str, Any]) -> dict[str, str]:

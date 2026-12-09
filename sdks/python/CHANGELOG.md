@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- <!-- Events --> [`events.create()`](https://mobiscroll.com/docs/connect/integration/python-sdk#events-create) and [`events.update()`](https://mobiscroll.com/docs/connect/integration/python-sdk#events-update) accept `weekStart` and `bySetPos` in `recurrence` and the fields of `recurrence` in snake_case as well, and `events.update()` accepts `recurrence` set to `None`, which removes the rule of a series.
+- <!-- Events --> Series masters returned by [`events.list()`](https://mobiscroll.com/docs/connect/integration/python-sdk#events-list), `events.create()`, `events.update()` and [`webhooks.verify_webhook()`](https://mobiscroll.com/docs/connect/integration/python-sdk#webhooks-verify-webhook) have `recurrence`: the rule of the series, the occurrences that were deleted or changed, and whether the rule could be described in full.
+- <!-- Events --> [`ValidationError`](https://mobiscroll.com/docs/connect/integration/python-sdk#error-handling) has `reason`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
+
 ## [1.7.0] — 2026-11-24
 
 ### Added

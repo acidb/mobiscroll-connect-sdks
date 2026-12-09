@@ -89,6 +89,34 @@ class TestBuildEventPayload:
         assert p["start"] == "2024-06-15T10:00:00Z"
         assert p["end"] == "2024-06-15T11:00:00Z"
 
+    def test_recurrence_snake_case_keys_are_mapped(self):
+        p = build_event_payload({
+            "calendar_id": "primary",
+            "recurrence": {
+                "frequency": "MONTHLY", "interval": 2, "by_day": ["MO", "FR"], "by_month_day": [1],
+                "by_month": [3], "by_set_pos": [-1], "week_start": "SU", "count": 4,
+            },
+        })
+        assert p["recurrence"] == {
+            "frequency": "MONTHLY", "interval": 2, "byDay": ["MO", "FR"], "byMonthDay": [1],
+            "byMonth": [3], "bySetPos": [-1], "weekStart": "SU", "count": 4,
+        }
+
+    def test_recurrence_api_name_wins_over_its_snake_case_form(self):
+        p = build_event_payload({
+            "recurrence": {"frequency": "WEEKLY", "by_day": ["MO"], "byDay": ["TU"]},
+        })
+        assert p["recurrence"] == {"frequency": "WEEKLY", "byDay": ["TU"]}
+
+    def test_recurrence_none_and_absent(self):
+        assert build_event_payload({"recurrence": None}) == {"recurrence": None}
+        assert "recurrence" not in build_event_payload({"title": "x"})
+
+    def test_recurrence_caller_dict_is_not_modified(self):
+        rule = {"frequency": "WEEKLY", "by_day": ["MO"]}
+        build_event_payload({"recurrence": rule})
+        assert rule == {"frequency": "WEEKLY", "by_day": ["MO"]}
+
 
 class TestBuildDeleteQuery:
     def test_required_keys(self):

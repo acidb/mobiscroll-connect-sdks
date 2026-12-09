@@ -182,6 +182,37 @@ client.events.delete({
 
 ### Recurring events
 
+Set `recurrence` to create a series, as a dict with the API's field names (`bySetPos`) or their snake_case forms (`by_set_pos`); when a dict has both forms of a field, the API's name wins. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `weekStart` and `bySetPos` are available, and `byDay` takes an ordinal in a monthly or yearly rule (`2TU`, `-1FR`).
+
+```python
+series = client.events.create({
+    "provider": "google",
+    "calendar_id": "primary",
+    "title": "Review",
+    "start": "2027-03-09T10:00:00Z",
+    "end": "2027-03-09T11:00:00Z",
+    # last weekday of the month
+    "recurrence": {"frequency": "MONTHLY", "byDay": ["MO", "TU", "WE", "TH", "FR"], "bySetPos": [-1]},
+})
+
+print(series.recurrence.exceptions)  # [] until an occurrence is deleted or changed
+```
+
+A series master (from `events.list(single_events=False)`, `event_ids` with `single_events=False`, `create`, `update` and webhook deliveries) has `recurrence`, an `EventRecurrence` with two read-only fields: `exceptions`, the original start of every deleted or changed occurrence (strings such as `"20270427T080000Z"`, not parsed), and `lossy`, `True` when the rule has a part no field describes. `frequency` is `None` for a rule repeating more often than daily. Occurrences have no `recurrence` (it is `None`); their `recurring_event_id` names the series.
+
+On `events.update()`, `recurrence` replaces the whole rule, leaving the key out keeps the rule, and `None` removes it (the series becomes a single event). The key has to be present: `{"recurrence": None}` is sent as JSON `null`, while an update without the key sends no `recurrence` at all. A returned `EventRecurrence` can be sent back as it is. `update_mode="following"` on an occurrence splits the series and returns the new series, with a new ID.
+
+```python
+client.events.update({
+    "provider": "google",
+    "calendar_id": "primary",
+    "event_id": series.id,
+    "recurrence": None,
+})
+```
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, raises `ValidationError` with `reason` set to `"recurrence_invalid"` or `"recurrence_unsupported"`.
+
 ```python
 # Update only this instance
 client.events.update({
@@ -224,7 +255,7 @@ client.webhooks.unsubscribe_webhook(
 )
 ```
 
-`single_events=False` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `True` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.single_events` is the mode the channel was created with, or `None` when the response does not carry it.
+`single_events=False` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `True` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.single_events` is the mode the channel was created with, or `None` when the response does not carry it.
 
 ```python
 subscription = client.webhooks.subscribe_webhook(
@@ -253,7 +284,7 @@ def mobiscroll_webhook():
 
 On the async client, `await client.webhooks.verify_webhook(await request.body(), request.headers)`.
 
-Each event's `conference` is exactly what the delivery carried, not the join-URL string `events.list()` returns: a dict with the keys `url`, `provider`, `meetingProvider` and `data` (as sent, camelCase), or `None` when the delivery omits it or sends null. `WebhookEvent.conference` is annotated `Mapping[str, Any] | None` accordingly. `conference_data` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list()` returns, passed through unchanged.
+Each event's `conference` is exactly what the delivery carried, not the join-URL string `events.list()` returns: a dict with the keys `url`, `provider`, `meetingProvider` and `data` (as sent, camelCase), or `None` when the delivery omits it or sends null. `WebhookEvent.conference` is annotated `Mapping[str, Any] | None` accordingly. `conference_data` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list()` returns, passed through unchanged. A series master in a delivery has `recurrence`, as in `events.list()`; a deleted master has none.
 
 The public keys are fetched from `https://connect.mobiscroll.com/.well-known/webhook-keys` on the first delivery and cached for the whole process (shared by every client instance) as the endpoint's `Cache-Control` allows. If no signature matches, the keys are fetched again (at most once a minute) before the delivery is rejected, so key rotations need no action on your side.
 
@@ -328,14 +359,14 @@ asyncio.run(main())
 | Exception                  | HTTP status                 | Extra          |
 | -------------------------- | --------------------------- | -------------- |
 | `AuthenticationError`      | 401, 403                    | —              |
-| `ValidationError`          | 400, 422                    | `.details`     |
+| `ValidationError`          | 400, 422                    | `.details`, `.reason` |
 | `NotFoundError`            | 404                         | —              |
 | `RateLimitError`           | 429                         | `.retry_after` |
 | `ServerError`              | 5xx                         | `.status_code` |
 | `NetworkError`             | — (transport)               | —              |
 | `WebhookVerificationError` | — (from `verify_webhook()`) | `.reason`      |
 
-All errors inherit from `MobiscrollConnectError`.
+All errors inherit from `MobiscrollConnectError`. `ValidationError.reason` is the API's error code when it sends one, such as `recurrence_invalid`; `.code` stays `"VALIDATION_ERROR"`.
 
 ```python
 from mobiscroll_connect import (
@@ -350,6 +381,7 @@ except AuthenticationError:
     ...
 except ValidationError as e:
     print(e.details)
+    print(e.reason)  # the API's error code when it sends one, e.g. "recurrence_invalid"
 except RateLimitError as e:
     print(f"Retry after {e.retry_after}s")
 except ServerError as e:
