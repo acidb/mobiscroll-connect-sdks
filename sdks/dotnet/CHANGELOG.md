@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- <!-- Events --> [`Events.CreateAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#events-create) and [`Events.UpdateAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#events-update) accept `WeekStart` and `BySetPos` in `Recurrence`, and `Events.UpdateAsync()` accepts `RemoveRecurrence`, which removes the rule of a series.
+- <!-- Events --> Series masters returned by [`Events.ListAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#events-list), `Events.CreateAsync()`, `Events.UpdateAsync()` and [`Webhooks.VerifyWebhookAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#webhooks-verify-webhook) have `Recurrence`: the rule of the series, the occurrences that were deleted or changed, and whether the rule could be described in full.
+- <!-- Events --> [`ValidationException`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#error-handling) has `Reason`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
+
 ## [1.7.0] — 2026-11-24
 
 ### Added

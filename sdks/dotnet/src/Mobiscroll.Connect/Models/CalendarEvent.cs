@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Mobiscroll.Connect.Models;
 
@@ -47,4 +48,16 @@ public class CalendarEvent
 
     /// <summary>Raw provider event payload.</summary>
     public JsonElement? Original { get; set; }
+
+    /// <summary>
+    /// The rule of a recurring series, set on a series master: in a list with <see cref="EventListParams.SingleEvents"/>
+    /// <c>= false</c> (also with <see cref="EventListParams.EventIds"/>), in what
+    /// <see cref="Resources.Events.CreateAsync"/> and <see cref="Resources.Events.UpdateAsync"/> return, and in a
+    /// webhook delivery (a deleted master has none). <c>null</c> on an occurrence and on a single event;
+    /// <see cref="RecurringEventId"/> names the series of an occurrence. With <see cref="EventUpdateData.UpdateMode"/>
+    /// <c>"following"</c> on an occurrence, <see cref="Resources.Events.UpdateAsync"/> returns the new series, which has
+    /// a new <see cref="Id"/>. Available from version 1.8.0.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EventRecurrence? Recurrence { get; set; }
 }

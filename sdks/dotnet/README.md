@@ -216,6 +216,48 @@ await client.Events.DeleteAsync(new EventDeleteParams
 
 #### Recurring events
 
+Set `Recurrence` (a `RecurrenceRule`) to create a series. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `WeekStart` and `BySetPos` are available, and `ByDay` takes an ordinal in a monthly or yearly rule (`"2TU"`, `"-1FR"`).
+
+```csharp
+CalendarEvent series = await client.Events.CreateAsync(new EventCreateData
+{
+    Provider   = Provider.Google,
+    CalendarId = "primary",
+    Title      = "Review",
+    Start      = new DateTime(2027, 3, 9, 10, 0, 0, DateTimeKind.Utc),
+    End        = new DateTime(2027, 3, 9, 11, 0, 0, DateTimeKind.Utc),
+    // last weekday of the month
+    Recurrence = new RecurrenceRule
+    {
+        Frequency = "MONTHLY",
+        ByDay     = new() { "MO", "TU", "WE", "TH", "FR" },
+        BySetPos  = new() { -1 },
+    },
+});
+
+Console.WriteLine(string.Join(", ", series.Recurrence!.Exceptions)); // empty until an occurrence is deleted or changed
+```
+
+A series master (from `Events.ListAsync()` with `SingleEvents = false`, `EventIds` with `SingleEvents = false`, `CreateAsync()`, `UpdateAsync()` and webhook deliveries) has `Recurrence`, an `EventRecurrence` with two read-only values: `Exceptions`, the original start of every deleted or changed occurrence (a `List<string>` such as `"20270427T080000Z"`, not parsed, empty when there are none), and `Lossy`, `true` when the rule has a part no field describes. `Frequency` is `null` for a rule repeating more often than daily. Occurrences and single events have no recurrence (`Recurrence` is `null`); an occurrence's `RecurringEventId` names the series.
+
+On `Events.UpdateAsync()`, `Recurrence` replaces the whole rule, leaving it `null` keeps it, and `RemoveRecurrence = true` removes it (the series becomes a single event); the request then has `"recurrence":null`. `RemoveRecurrence = true` together with a `Recurrence` makes `UpdateAsync()` throw a `ValidationException` and send no request. `series.Recurrence.ToRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back; for a recurrence with `Frequency` `null` the rule's `Frequency` is `null` as well. `UpdateMode = "following"` on an occurrence (with `RecurringEventId`) splits the series and returns the new series, with a new ID.
+
+```csharp
+await client.Events.UpdateAsync(new EventUpdateData
+{
+    Provider         = Provider.Google,
+    CalendarId       = "primary",
+    EventId          = series.Id,
+    RemoveRecurrence = true,
+    // Title, Start and End are always sent, so pass the event's current values
+    Title            = series.Title,
+    Start            = series.Start,
+    End              = series.End,
+});
+```
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws a `ValidationException` whose `Reason` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
+
 ```csharp
 // Update only this instance of a recurring event
 await client.Events.UpdateAsync(new EventUpdateData
@@ -269,7 +311,7 @@ if (result.Success)
     Console.WriteLine("Unsubscribed successfully");
 ```
 
-`SingleEvents = false` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.SingleEvents` is the mode the channel was created with (`null` when the response does not carry it).
+`SingleEvents = false` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.SingleEvents` is the mode the channel was created with (`null` when the response does not carry it).
 
 ```csharp
 WebhookSubscribeResponse seriesMode = await client.Webhooks.SubscribeWebhookAsync(new WebhookSubscribeData
@@ -310,7 +352,7 @@ app.MapPost("/webhooks/mobiscroll", async (HttpRequest request, MobiscrollConnec
 });
 ```
 
-Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `ChangeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `VerifyWebhookAsync` converts it to the shape `Events.ListAsync()` returns: `Conference` is the join URL string (`null` when the object has no non-empty `url`) and `ConferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `InvalidPayload`.
+Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `ChangeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `VerifyWebhookAsync` converts it to the shape `Events.ListAsync()` returns: `Conference` is the join URL string (`null` when the object has no non-empty `url`) and `ConferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `InvalidPayload`. A series master has `Recurrence`, as in `Events.ListAsync()`; a deleted master has none (`null`).
 
 The body can be a `byte[]`, `ReadOnlyMemory<byte>` or `string`. The headers can be ASP.NET Core's `IHeaderDictionary`, `HttpHeaders`, or any dictionary of header names to values; names are matched in any casing.
 
@@ -381,12 +423,14 @@ All SDK methods throw exceptions that extend `MobiscrollConnectException`:
 | Exception                 | HTTP Status | Extra member          |
 |---|---|---|
 | `AuthenticationException` | 401, 403    | —                     |
-| `ValidationException`     | 400, 422    | `Details` (`object?`) |
+| `ValidationException`     | 400, 422    | `Details` (`JsonElement?`), `Reason` (`string?`) |
 | `NotFoundException`       | 404         | —                     |
 | `RateLimitException`      | 429         | `RetryAfter` (`int?`) |
 | `ServerException`         | 5xx         | `StatusCode` (`int`)  |
 | `NetworkException`        | —           | —                     |
 | `WebhookVerificationException` | — (from `VerifyWebhookAsync()`) | `Reason` (`WebhookVerificationReason`) |
+
+`ValidationException.Reason` is the API's error code when the response has one, such as `"recurrence_invalid"` or `"recurrence_unsupported"`, and `null` otherwise.
 
 ```csharp
 using Mobiscroll.Connect.Exceptions;
@@ -402,6 +446,7 @@ catch (AuthenticationException)
 catch (ValidationException ex)
 {
     var details = ex.Details; // field-level errors
+    var reason = ex.Reason;   // for example "recurrence_invalid", or null
 }
 catch (NotFoundException)
 {
@@ -456,6 +501,7 @@ src/
     │   ├── TokenResponse.cs
     │   ├── CalendarEvent.cs
     │   ├── EventsListResponse.cs
+    │   ├── EventRecurrence.cs
     │   ├── Calendar.cs
     │   ├── ConnectionStatusResponse.cs
     │   ├── DisconnectResponse.cs
@@ -493,6 +539,8 @@ tests/
     ├── WebhookVerifierTests.cs
     ├── WebhookVerificationTests.cs
     ├── ErrorMappingTests.cs
+    ├── RecurrenceTests.cs
+    ├── RecurrenceCompatTests.cs
     └── SerializationTests.cs
 samples/
 └── MinimalApp/

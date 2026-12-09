@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Mobiscroll.Connect.Exceptions;
@@ -33,7 +34,27 @@ public sealed class ApiClient : IDisposable
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         Converters = { new ProviderJsonConverter() },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { WriteRemovedRecurrence } },
     };
+
+    /// <summary>
+    /// Writes <c>"recurrence":null</c> for an <see cref="EventUpdateData"/> with <see cref="EventUpdateData.RemoveRecurrence"/>,
+    /// where <c>WhenWritingNull</c> would leave the key out. The property keeps its place, so every other body is unchanged.
+    /// </summary>
+    private static void WriteRemovedRecurrence(JsonTypeInfo typeInfo)
+    {
+        if (typeInfo.Type != typeof(EventUpdateData))
+        {
+            return;
+        }
+        foreach (var property in typeInfo.Properties)
+        {
+            if (property.Name == "recurrence")
+            {
+                property.ShouldSerialize = (parent, value) => value is not null || ((EventUpdateData)parent).RemoveRecurrence;
+            }
+        }
+    }
 
     public ApiClient(MobiscrollConnectConfig config, HttpClient? httpClient = null, string? baseUrl = null)
     {
@@ -446,7 +467,7 @@ public sealed class ApiClient : IDisposable
                 => new CalendarPermissionException(message, blockedAccounts),
             401 or 403 => new AuthenticationException(message),
             404 => new NotFoundException(message),
-            400 or 422 => new ValidationException(message, details),
+            400 or 422 => new ValidationException(message, details, codeField),
             429 => new RateLimitException(message, ParseRetryAfter(response)),
             500 or 502 or 503 or 504 => new ServerException(message, status),
             _ => new MobiscrollConnectException(message, codeField ?? "MOBISCROLL_ERROR"),

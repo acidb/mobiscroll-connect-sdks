@@ -569,6 +569,27 @@ public sealed class WebhookVerificationTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifyWebhookAsync_ASeriesMasterHasARecurrenceAndADeletedMasterHasNone()
+    {
+        var delivery = await VerifySignedAsync(EventJson("google",
+            "\"recurrence\":{\"frequency\":\"WEEKLY\",\"interval\":2,\"byDay\":[\"MO\"],\"weekStart\":\"SU\","
+            + "\"exceptions\":[\"20270427T080000Z\"],\"lossy\":false,\"somethingNew\":1}"));
+
+        var recurrence = delivery.Events[0].Recurrence!;
+        Assert.Equal("WEEKLY", recurrence.Frequency);
+        Assert.Equal(2, recurrence.Interval);
+        Assert.Equal(new[] { "MO" }, recurrence.ByDay);
+        Assert.Equal("SU", recurrence.WeekStart);
+        Assert.Equal(new[] { "20270427T080000Z" }, recurrence.Exceptions);
+        Assert.False(recurrence.Lossy);
+
+        var deleted = (await VerifySignedAsync("{\"provider\":\"google\",\"id\":\"series1\",\"calendarId\":\"c1\",\"changeType\":\"deleted\"}")).Events[0];
+        Assert.Null(deleted.Recurrence);
+        var occurrence = (await VerifySignedAsync(EventJson("google", "\"recurringEventId\":\"series1\""))).Events[0];
+        Assert.Null(occurrence.Recurrence);
+    }
+
+    [Fact]
     public void WebhookEvent_IsACalendarEvent()
         => Assert.True(typeof(CalendarEvent).IsAssignableFrom(typeof(WebhookEvent)));
 }
