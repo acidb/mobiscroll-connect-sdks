@@ -192,7 +192,7 @@ export class ApiClient extends EventEmitter {
         return new NotFoundError(message);
       case 400:
       case 422:
-        return new ValidationError(message, data?.details);
+        return new ValidationError(message, data?.details, data?.code);
       case 429: {
         const retryAfter = error.response.headers['retry-after'];
         return new RateLimitError(message, retryAfter ? Number.parseInt(retryAfter) : undefined);

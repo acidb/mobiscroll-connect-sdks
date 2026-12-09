@@ -120,9 +120,15 @@ export class NotFoundError extends MobiscrollConnectError {
 }
 
 export class ValidationError extends MobiscrollConnectError {
+  /**
+   * @param details - Field-level details, when the API sends them.
+   * @param reason - The API's error code, when it sends one: `recurrence_invalid` (the recurrence rule breaks
+   *   RFC 5545) or `recurrence_unsupported` (the calendar provider cannot store the rule).
+   */
   constructor(
     message: string,
-    public details?: unknown
+    public details?: unknown,
+    public reason?: string
   ) {
     super(message, 'VALIDATION_ERROR');
     this.name = 'ValidationError';
@@ -248,7 +254,13 @@ export interface CalendarEvent {
   /** ISO 8601 date-time string, as returned by the API. */
   end: string;
   allDay: boolean;
+  /** On an occurrence: the ID of its series. */
   recurringEventId?: string;
+  /**
+   * On a series master: its rule, with `exceptions` and `lossy`. Masters come from lists with `singleEvents: false`,
+   * `eventIds` lookups with `singleEvents: false`, `events.create()`, `events.update()` and webhook deliveries.
+   */
+  recurrence?: EventRecurrence;
   color?: string;
   location?: string;
   attendees?: EventAttendee[];
@@ -286,7 +298,10 @@ export interface WebhookConference {
  * Deleted Microsoft, Apple and CalDAV events arrive as placeholders without `original`; rely only on `id`,
  * `provider`, `calendarId` and `changeType` for a `deleted` event.
  */
-export interface WebhookEvent extends Omit<CalendarEvent, 'lastModified' | 'original' | 'conference'> {
+export interface WebhookEvent extends Omit<
+  CalendarEvent,
+  'lastModified' | 'original' | 'conference'
+> {
   /** ISO 8601 timestamp of the last modification; for a deleted placeholder, when the deletion was detected. */
   lastModified: string;
   /** Provider-native event; absent on deleted placeholders. */
@@ -298,14 +313,48 @@ export interface WebhookEvent extends Omit<CalendarEvent, 'lastModified' | 'orig
 
 export type RecurrenceFrequency = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 
+export type RecurrenceWeekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
+
+/**
+ * A recurrence rule to write. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider;
+ * a rule a provider cannot store exactly is rejected with a {@link ValidationError} whose `reason` is
+ * `recurrence_unsupported`.
+ */
 export interface RecurrenceRule {
   frequency: RecurrenceFrequency;
   interval?: number;
+  /** Number of occurrences. Not together with `until`. */
   count?: number;
+  /** Last possible date-time, `YYYYMMDDTHHMMSSZ` in UTC, or a date, `YYYYMMDD`. Not together with `count`. */
   until?: string;
+  /** Weekday codes; in a `MONTHLY` or `YEARLY` rule a code can carry an ordinal, e.g. `2TU` or `-1FR`. */
   byDay?: string[];
   byMonthDay?: number[];
   byMonth?: number[];
+  /** Positions that pick occurrences from the set the other `by` fields select in each period, e.g. `[-1]` for the last. */
+  bySetPos?: number[];
+  /** The first day of the week, default `MO`. */
+  weekStart?: RecurrenceWeekday;
+}
+
+/**
+ * The rule of a recurring series as the API returns it, on series masters. It can be sent back in `events.update()`:
+ * the same rule leaves the series and its exceptions untouched, and `exceptions` is ignored on write.
+ */
+export interface EventRecurrence extends Omit<RecurrenceRule, 'frequency'> {
+  /** Absent for a rule repeating more often than daily (made outside Connect); `lossy` is then `true`. */
+  frequency?: RecurrenceFrequency;
+  /**
+   * The original start of every deleted or changed occurrence of the whole series, `YYYYMMDDTHHMMSSZ` in UTC
+   * (UTC midnight for an all-day series), ascending; `[]` when there are none.
+   */
+  exceptions: string[];
+  /**
+   * `true` when the provider's rule has a part no field describes (the full rule is in the event's `original`), or
+   * when `exceptions` may be incomplete because the series could not be read. Updating with a `recurrence` whose
+   * `lossy` is `true` is rejected with a {@link ValidationError}.
+   */
+  lossy: boolean;
 }
 
 export type RecurrenceUpdateMode = 'this' | 'following' | 'all';
@@ -331,10 +380,20 @@ export interface EventCreateData {
   status?: CalendarEventStatus;
 }
 
-export interface EventUpdateData extends Partial<EventCreateData> {
+export interface EventUpdateData extends Omit<Partial<EventCreateData>, 'recurrence'> {
   eventId: string;
   recurringEventId?: string;
+  /**
+   * For an occurrence (`eventId`) of the series `recurringEventId`: `'this'` changes the occurrence, `'all'` the
+   * whole series, `'following'` splits the series, and the occurrences from this one on become a new series with a
+   * new ID, which the update returns.
+   */
   updateMode?: RecurrenceUpdateMode;
+  /**
+   * Replaces the whole rule of a series; a changed rule keeps the exceptions that still fall on it. Leave it out to keep
+   * the rule; `null` removes it, and the series becomes a single event.
+   */
+  recurrence?: RecurrenceRule | EventRecurrence | null;
 }
 
 export type CreateEventData = EventCreateData;

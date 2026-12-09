@@ -64,7 +64,7 @@ All errors extend `MobiscrollConnectError` (which extends `Error`). Defined in `
 | --------------------- | ---------------------- | --------------------- |
 | `AuthenticationError` | `AUTHENTICATION_ERROR` | —                     |
 | `NotFoundError`       | `NOT_FOUND_ERROR`      | —                     |
-| `ValidationError`     | `VALIDATION_ERROR`     | `details?: unknown`   |
+| `ValidationError`     | `VALIDATION_ERROR`     | `details?: unknown`, `reason?: string` (the API's `code`, e.g. `recurrence_invalid`) |
 | `RateLimitError`      | `RATE_LIMIT_ERROR`     | `retryAfter?: number` |
 | `ServerError`         | `SERVER_ERROR`         | `status: number`      |
 | `NetworkError`        | `NETWORK_ERROR`        | —                     |

@@ -73,6 +73,17 @@ describe('Errors', () => {
       expect(error.name).toBe('ValidationError');
       expect(error.details).toEqual(details);
     });
+
+    it('carries the API error code as reason', () => {
+      const error = new ValidationError(
+        'count and until cannot both be set',
+        undefined,
+        'recurrence_invalid'
+      );
+      expect(error.reason).toBe('recurrence_invalid');
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(new ValidationError('Validation failed').reason).toBeUndefined();
+    });
   });
 
   describe('RateLimitError', () => {

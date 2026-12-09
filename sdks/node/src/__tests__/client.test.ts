@@ -1,7 +1,13 @@
 import { MobiscrollConnectClient, ApiClient } from '../index';
 import { Auth } from '../resources/auth';
 import axios, { AxiosError } from 'axios';
-import { AuthenticationError, MobiscrollConnectError } from '../types';
+import {
+  AuthenticationError,
+  MobiscrollConnectError,
+  ValidationError,
+  ProviderEnum,
+} from '../types';
+import { Events } from '../resources/events';
 
 describe('MobiscrollConnectClient', () => {
   const validConfig = {
@@ -85,6 +91,64 @@ describe('MobiscrollConnectClient', () => {
       expect(urls).toEqual(['/oauth/revoke']);
       refresh.mockRestore();
       expect(apiClient.getCredentials()).toEqual(tokens);
+    });
+  });
+
+  describe('recurrence requests', () => {
+    const tokens = { access_token: 'a', refresh_token: 'r', token_type: 'Bearer' };
+
+    it('maps a recurrence 400 to ValidationError with the API code as reason', async () => {
+      const apiClient = new ApiClient(validConfig);
+      apiClient.setCredentials(tokens);
+      apiClient.axiosInstance.defaults.adapter = async (config) => {
+        const response = {
+          data: { message: 'count and until cannot both be set', code: 'recurrence_invalid' },
+          status: 400,
+          statusText: 'Bad Request',
+          headers: {},
+          config,
+        };
+        throw new AxiosError('Bad Request', 'ERR_BAD_REQUEST', config, null, response);
+      };
+
+      const error = await new Events(apiClient)
+        .create({
+          provider: ProviderEnum.Google,
+          calendarId: 'cal1',
+          title: 'x',
+          start: '2027-03-09T10:00:00Z',
+          end: '2027-03-09T11:00:00Z',
+          recurrence: { frequency: 'DAILY', count: 3, until: '20271231T235959Z' },
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect((error as ValidationError).reason).toBe('recurrence_invalid');
+      expect((error as ValidationError).message).toBe('count and until cannot both be set');
+    });
+
+    it('sends recurrence: null in the update body', async () => {
+      const apiClient = new ApiClient(validConfig);
+      apiClient.setCredentials(tokens);
+      const bodies: unknown[] = [];
+      apiClient.axiosInstance.defaults.adapter = async (config) => {
+        bodies.push(config.data);
+        return { data: { id: 'e1' }, status: 200, statusText: 'OK', headers: {}, config };
+      };
+
+      await new Events(apiClient).update({
+        provider: ProviderEnum.Google,
+        calendarId: 'cal1',
+        eventId: 'e1',
+        recurrence: null,
+      });
+
+      expect(JSON.parse(bodies[0] as string)).toEqual({
+        provider: 'google',
+        calendarId: 'cal1',
+        eventId: 'e1',
+        recurrence: null,
+      });
     });
   });
 
