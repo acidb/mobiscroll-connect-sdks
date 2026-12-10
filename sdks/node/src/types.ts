@@ -460,9 +460,10 @@ export interface EventsListResponse {
   pageSize?: number;
   nextPageToken?: string;
   /**
-   * Messages keyed by provider name, present when a provider could not be read, and, with
-   * `eventIds`, when no connected account can read a calendar (that calendar's ids are then left
-   * out of `events`).
+   * One message per provider queried for the page, keyed by provider name: whether it returned
+   * events, or its error. With `eventIds`, a calendar no connected account can read is its
+   * provider's error (that calendar's ids are then left out of `events`). Connect sends it in
+   * every response from 1.8.0 on; absent from an older server.
    */
   info?: Partial<Record<ProviderName, string>>;
 }

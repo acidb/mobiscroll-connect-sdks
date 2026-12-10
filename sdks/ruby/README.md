@@ -149,7 +149,7 @@ result.events.each { |e| puts e.title }
 # result.next_page_token for pagination
 ```
 
-`event_ids` returns only the given events, as event ids per provider and calendar id (at most 40), and cannot be combined with `calendar_ids`. With `single_events: false` each id returns the event itself, in the order of the ids, without a time window; with `single_events: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read. `include_cancelled: true`, with `single_events: true`, also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`.
+`event_ids` returns only the given events, as event ids per provider and calendar id (at most 40), and cannot be combined with `calendar_ids`. With `single_events: false` each id returns the event itself, in the order of the ids, without a time window; with `single_events: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on; it is nil when absent (an older server). `include_cancelled: true`, with `single_events: true`, also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`.
 
 ```ruby
 result = client.events.list(

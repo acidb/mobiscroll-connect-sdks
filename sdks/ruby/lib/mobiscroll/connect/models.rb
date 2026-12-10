@@ -236,9 +236,10 @@ module Mobiscroll
     end
 
     # Paginated response from Events#list. `info` is a Hash of provider name (String) => message
-    # String, present when a provider could not be read and, with `event_ids`, when no connected
-    # account can read a calendar (that calendar's ids are then left out of `events`); nil when
-    # the response has none.
+    # String, one per provider queried for the page: whether it returned events, or its error. With
+    # `event_ids`, a calendar no connected account can read is its provider's error (that
+    # calendar's ids are then left out of `events`). Connect sends it in every response from 1.8.0
+    # on; nil when absent (an older server).
     EventsListResponse = Struct.new(:events, :page_size, :next_page_token, :info, keyword_init: true) do
       def self.from_h(hash)
         return new(events: [], page_size: nil, next_page_token: nil, info: nil) if hash.nil?

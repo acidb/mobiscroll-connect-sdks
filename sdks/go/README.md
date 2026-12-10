@@ -115,7 +115,7 @@ A rule that breaks RFC 5545, or that the calendar provider cannot store exactly,
 
 ## List events by ID and event options
 
-`IncludeCancelled: mobiscroll.Ptr(true)` also returns the deleted occurrences of series that still exist, as events with `Status` `"cancelled"` (with `SingleEvents` true, the default). `EventIDs` returns only the given events: at most 40 IDs per request, given per provider and calendar ID, and not combinable with `CalendarIDs`. With `SingleEvents` false each ID returns the event itself, in the order of the IDs, without a time window; with `SingleEvents` true it returns what the list returns for that ID between `Start` and `End`. IDs that no longer exist are left out. `result.Info`, when not nil, maps a provider to a message about a provider that could not be read, or about calendars no connected account can read.
+`IncludeCancelled: mobiscroll.Ptr(true)` also returns the deleted occurrences of series that still exist, as events with `Status` `"cancelled"` (with `SingleEvents` true, the default). `EventIDs` returns only the given events: at most 40 IDs per request, given per provider and calendar ID, and not combinable with `CalendarIDs`. With `SingleEvents` false each ID returns the event itself, in the order of the IDs, without a time window; with `SingleEvents` true it returns what the list returns for that ID between `Start` and `End`. IDs that no longer exist are left out. `result.Info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on; it is nil when absent (an older server).
 
 ```go
 result, err := client.Events().List(ctx, &mobiscroll.EventListParams{

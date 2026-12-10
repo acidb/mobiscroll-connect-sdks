@@ -122,7 +122,7 @@ if response.has_more:
     )
 ```
 
-`include_cancelled=True` also returns the deleted occurrences of series that still exist, as events with `status == "cancelled"` (with `single_events=True`, the default). `event_ids` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendar_ids`. With `single_events=False` each id returns the event itself, in the order of the ids, without a time window; with `single_events=True` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `response.info`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read; it is `None` otherwise.
+`include_cancelled=True` also returns the deleted occurrences of series that still exist, as events with `status == "cancelled"` (with `single_events=True`, the default). `event_ids` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendar_ids`. With `single_events=False` each id returns the event itself, in the order of the ids, without a time window; with `single_events=True` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `response.info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on; it is `None` when absent (an older server).
 
 ```python
 response = client.events.list(

@@ -306,10 +306,10 @@ class EventsListResponse:
     Iterate ``events`` directly, then call ``client.events.list(next_page_token=...)``
     to fetch the next page if ``next_page_token`` is set.
 
-    ``info`` maps a provider name to a message, and is ``None`` when the response has
-    none. It is present when a provider could not be read and, with ``event_ids``, when no
-    connected account can read a calendar (that calendar's ids are then left out of
-    ``events``).
+    ``info`` maps each provider queried for the page to a message: whether it returned
+    events, or its error. With ``event_ids``, a calendar no connected account can read is
+    its provider's error (that calendar's ids are then left out of ``events``). Connect
+    sends it in every response from 1.8.0 on; ``None`` when absent (an older server).
     """
 
     events: list[CalendarEvent]

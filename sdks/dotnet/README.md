@@ -159,7 +159,7 @@ if (response.NextPageToken is not null)
 }
 ```
 
-`IncludeCancelled = true` also returns the deleted occurrences of series that still exist, as events with `Status = "cancelled"` (with `SingleEvents = true`, the default). `EventIds` returns only the given events: at most 40 IDs per request, given per provider and calendar ID, and not combinable with `CalendarIds`. With `SingleEvents = false` each ID returns the event itself, in the order of the IDs, without a time window; with `SingleEvents = true` it returns what the list returns for that ID between `Start` and `End`. IDs that no longer exist are left out. `response.Info`, when not `null`, maps a provider wire string to a message about a provider that could not be read, or about calendars no connected account can read.
+`IncludeCancelled = true` also returns the deleted occurrences of series that still exist, as events with `Status = "cancelled"` (with `SingleEvents = true`, the default). `EventIds` returns only the given events: at most 40 IDs per request, given per provider and calendar ID, and not combinable with `CalendarIds`. With `SingleEvents = false` each ID returns the event itself, in the order of the IDs, without a time window; with `SingleEvents = true` it returns what the list returns for that ID between `Start` and `End`. IDs that no longer exist are left out. `response.Info` maps each provider queried for the page (by wire string) to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on; it is `null` when absent (an older server).
 
 ```csharp
 EventsListResponse response = await client.Events.ListAsync(new EventListParams

@@ -165,9 +165,9 @@ class Events
      *     A `nextPageToken` from such a request is only valid with the same `eventIds`, `singleEvents`,
      *     `includeCancelled`, `start` and `end`
      * @return array<string, mixed> The decoded response: `events`, `pageSize`, `nextPageToken` when more events
-     *   follow, and `info` when set. `info` maps a provider name to a message, present when a provider could not
-     *   be read and, with `eventIds`, when no connected account can read a calendar (that calendar's ids are
-     *   then left out of `events`)
+     *   follow, and `info` (every response from Connect 1.8.0 on). `info` maps each provider queried for the page
+     *   to a message: whether it returned events, or its error. With `eventIds`, a calendar no connected account
+     *   can read is its provider's error (that calendar's ids are then left out of `events`)
      */
     public function list(?array $params = null): array
     {

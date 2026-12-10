@@ -147,7 +147,7 @@ if (!empty($response['nextPageToken'])) {
 }
 ```
 
-`eventIds` returns only the given events, as event ids per provider and calendar id (at most 40, and it cannot be combined with `calendarIds`). With `singleEvents` set to `false` each id returns the event itself, in the order of the ids, without a time window; with `true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `includeCancelled` (with `singleEvents` `true`) also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`. `$response['info']`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read.
+`eventIds` returns only the given events, as event ids per provider and calendar id (at most 40, and it cannot be combined with `calendarIds`). With `singleEvents` set to `false` each id returns the event itself, in the order of the ids, without a time window; with `true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `includeCancelled` (with `singleEvents` `true`) also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`. `$response['info']` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on.
 
 ```php
 $response = $client->events()->list([

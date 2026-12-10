@@ -97,7 +97,7 @@ const result = await client.events.list({
 console.log(result.events);
 ```
 
-`includeCancelled: true` also returns the deleted occurrences of series that still exist, as events with `status: 'cancelled'` (with `singleEvents: true`, the default). `eventIds` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendarIds`. With `singleEvents: false` each id returns the event itself, in the order of the ids, without a time window; with `singleEvents: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read.
+`includeCancelled: true` also returns the deleted occurrences of series that still exist, as events with `status: 'cancelled'` (with `singleEvents: true`, the default). `eventIds` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendarIds`. With `singleEvents: false` each id returns the event itself, in the order of the ids, without a time window; with `singleEvents: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on.
 
 ```ts
 const result = await client.events.list({

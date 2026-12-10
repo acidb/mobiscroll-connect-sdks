@@ -294,9 +294,11 @@ type EventsListResponse struct {
 	Events        []CalendarEvent `json:"events"`
 	PageSize      *int            `json:"pageSize,omitempty"`
 	NextPageToken string          `json:"nextPageToken,omitempty"`
-	// Info holds messages keyed by provider, present when a provider could not
-	// be read and, with EventIDs, when no connected account can read a calendar
-	// (that calendar's IDs are then left out of Events). Nil when absent.
+	// Info holds one message per provider queried for the page, keyed by
+	// provider: whether it returned events, or its error. With EventIDs, a
+	// calendar no connected account can read is its provider's error (that
+	// calendar's IDs are then left out of Events). Connect sends it in every
+	// response from 1.8.0 on; nil when absent (an older server).
 	Info map[Provider]string `json:"info,omitempty"`
 }
 

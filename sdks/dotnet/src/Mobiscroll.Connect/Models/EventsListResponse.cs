@@ -9,9 +9,11 @@ public sealed class EventsListResponse
     public string? NextPageToken { get; set; }
 
     /// <summary>
-    /// Messages keyed by provider wire string (e.g. <c>"google"</c>), present when a provider could not be
-    /// read, and, with <see cref="EventListParams.EventIds"/>, when no connected account can read a calendar
-    /// (that calendar's IDs are then left out of <see cref="Events"/>). <c>null</c> when absent.
+    /// One message per provider queried for the page, keyed by provider wire string (e.g. <c>"google"</c>):
+    /// whether it returned events, or its error. With <see cref="EventListParams.EventIds"/>, a calendar no
+    /// connected account can read is its provider's error (that calendar's IDs are then left out of
+    /// <see cref="Events"/>). Connect sends it in every response from 1.8.0 on; <c>null</c> when absent
+    /// (an older server).
     /// </summary>
     public Dictionary<string, string>? Info { get; set; }
 }
