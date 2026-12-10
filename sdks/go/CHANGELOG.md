@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-10
+
 ### Added
 
 - <!-- Events --> [`Events().Create()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-create) and [`Events().Update()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-update) accept `WeekStart` and `BySetPos` in `Recurrence`.

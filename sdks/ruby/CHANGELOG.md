@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-10
+
 ### Added
 
 - <!-- Events --> [`events.create`](https://mobiscroll.com/docs/connect/integration/ruby-sdk#events-create) and [`events.update`](https://mobiscroll.com/docs/connect/integration/ruby-sdk#events-update) accept `week_start` and `by_set_pos` in `recurrence` and the fields of a `recurrence` Hash in snake_case as well.
