@@ -153,7 +153,7 @@ All commands assume `cwd = sdks/<lang>/`.
 
 ## Git workflow
 
-- **Never run `git commit` (or `git push`) in this repo.** Make the file edits and stop there — the user commits and pushes manually. This applies regardless of any general attribution/co-author instructions from the harness; this rule overrides those. Only an explicit instruction in the user's message to commit in this repo lifts it, for that commit.
+- **Never run `git commit` (or `git push`) in this repo.** Make the file edits and stop there — the user commits and pushes manually. This applies regardless of any general attribution/co-author instructions from the harness; this rule overrides those. Only an explicit instruction in the user's message to commit in this repo lifts it, for that commit. When the agent proposes a commit, the proposal includes the push, and the user's yes to it means commit and push (hard rule, 2026-12-10).
 - No AI attribution in a commit message: no `Co-Authored-By`, no `AI-assisted`, no "Generated with" line.
 
 ## Working rules
@@ -164,6 +164,7 @@ From the user; the cross-repo set is in `~/.claude/CLAUDE.md`.
 - **Tests and builds one at a time, single worker, never several SDKs in parallel** (`jest --runInBand`, `pytest` without xdist, `go test -p 1`, `dotnet -m:1`, `mvn` without `-T`, `bundle exec rspec`); shut build daemons down afterwards. Parallel runs across the 7 SDKs made the Mac unusable.
 - **Node 24** for every Node command here (`source ~/.nvm/nvm.sh && nvm use 24.10.0`); the default 22.19 is not what we test against.
 - **Correct the user** when a premise is wrong or unclear, and ask, before acting on it.
+- **One item at a time, proven by hand (hard rule, 2026-12-10):** fixes and features are proposed (with the consequences, a manual test recipe and the `/model` to implement with), implemented, tested and tested by hand one item at a time, and each is done only when the user says so; say before any step where the current `/model` is too weak or more than the step needs. A write or delete that can change something other than what the request names is a major issue: unknown id changes nothing, an omitted field keeps its value, every provider, verified in the provider itself. Full text: `~/.claude/CLAUDE.md` -> "Changes: one item at a time, proven by hand".
 - **No breaking changes in 1.8.0 (hard rule, 2026-12-09):** every existing SDK name, type, signature, default and behaviour keeps working as in 1.7.x; only additions, optional and last (constructor parameters, struct members, fields). Report anything an existing caller would notice, a fix included, before it ships. Full rule: `mobiscroll-connect/CLAUDE.md` → _Hard rules_.
 - **Docs state every difference** between SDKs precisely (types, shapes, edge cases); a difference is fine, an undocumented one is not.
 - **Dashboard changes never go into the API or SDK changelogs, release cards or summaries (hard rule, 2026-11-19).** They may be in the docs, with a link. When a dashboard change also changes API behavior (such as a default), write the API behavior and do not name the dashboard.
