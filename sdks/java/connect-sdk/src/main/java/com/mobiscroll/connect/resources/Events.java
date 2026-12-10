@@ -110,11 +110,9 @@ public final class Events {
      * {@code updateMode("following")} splits the series at the occurrence, and the returned event is the new
      * series, with a new ID.
      *
-     * <p>{@code recurrence} replaces the whole rule of a series, and leaving it unset keeps the rule.
-     * {@code removeRecurrence()} removes it (the request body then has {@code "recurrence":null}), so the
-     * series becomes a single event; {@link EventUpdateData.Builder#build()} throws a
-     * {@link com.mobiscroll.connect.exceptions.ValidationException} when it is combined with a
-     * {@code recurrence}, so no request is sent. A rule the API rejects throws a
+     * <p>{@code recurrence} replaces the whole rule of a series, and leaving it unset keeps the rule. An
+     * update cannot turn a series into a single event: delete the series and create the event again. A rule
+     * the API rejects throws a
      * {@link com.mobiscroll.connect.exceptions.ValidationException} whose {@code getReason()} is
      * {@code "recurrence_invalid"} or {@code "recurrence_unsupported"}.
      */

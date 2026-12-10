@@ -131,7 +131,7 @@ cd minimal-app && bundle exec rackup -p 8080  # demo (needs .env)
 - `generate_auth_url` builds the URL from `config.base_url` — never a hardcoded host.
 - Token exchange sends both `Authorization: Basic` and `CLIENT_ID` headers.
 - `Events#list`'s `calendar_ids` is a `Hash` JSON-encoded into a single `calendarIds` query param.
-- `Events#build_event_body` keeps a present `recurrence`, `nil` included, so `recurrence: nil` is sent as JSON `null` (removes the rule on update); an absent keyword is not sent. A `RecurrenceRule` or `EventRecurrence` goes through `to_wire`; a `recurrence` Hash (String or Symbol keys) has `by_day`, `by_month_day`, `by_month`, `by_set_pos` and `week_start` mapped to the wire names, the wire name wins when both are given, other keys pass through, and the caller's Hash is not modified.
+- `Events#build_event_body` keeps a present `recurrence`, `nil` included, so `recurrence: nil` is sent as JSON `null`, as in 1.7.x (the API keeps the rule, as for an absent keyword); an absent keyword is not sent. A `RecurrenceRule` or `EventRecurrence` goes through `to_wire`; a `recurrence` Hash (String or Symbol keys) has `by_day`, `by_month_day`, `by_month`, `by_set_pos` and `week_start` mapped to the wire names, the wire name wins when both are given, other keys pass through, and the caller's Hash is not modified.
 - `ValidationError#reason` is the body's `code` only when it is a String; its `code` stays `VALIDATION_ERROR`.
 - `CalendarEvent#recurrence` is an `EventRecurrence` only when the response has a Hash `recurrence` (series masters, also in `WebhookEvent`, which copies every `CalendarEvent` member); otherwise nil. Exceptions stay Strings.
 - `CalendarEvent#end_time` maps the wire field `"end"` (avoids the Ruby keyword `end`).

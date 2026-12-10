@@ -214,16 +214,7 @@ puts series.recurrence.exceptions.inspect # [] until an occurrence is deleted or
 
 A series master (from `events.list(single_events: false)`, `event_ids` with `single_events: false`, `create`, `update` and webhook deliveries) has `recurrence`, an `EventRecurrence` with the rule's fields in snake_case and two read-only fields: `exceptions`, the original start of every deleted or changed occurrence (Strings such as `'20270427T080000Z'`, not parsed, `[]` when none), and `lossy`, `true` when the rule has a part no field describes. `frequency` is `nil` for a rule repeating more often than daily. Occurrences have no `recurrence` (it is `nil`); their `recurring_event_id` names the series.
 
-On `events.update`, `recurrence` replaces the whole rule, leaving the keyword out keeps the rule, and `nil` removes it (the series becomes a single event). The keyword has to be present: `recurrence: nil` is sent as JSON `null`, while an update without the keyword sends no `recurrence` at all. A returned `EventRecurrence` can be sent back as it is. `update_mode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
-
-```ruby
-client.events.update(
-  provider:    'google',
-  calendar_id: 'primary',
-  event_id:    series.id,
-  recurrence:  nil
-)
-```
+On `events.update`, `recurrence` replaces the whole rule, and leaving the keyword out or passing `nil` keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. A returned `EventRecurrence` can be sent back as it is. `update_mode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, raises `ValidationError` with `reason` set to `'recurrence_invalid'` or `'recurrence_unsupported'`.
 

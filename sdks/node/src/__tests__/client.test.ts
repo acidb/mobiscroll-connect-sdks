@@ -126,30 +126,6 @@ describe('MobiscrollConnectClient', () => {
       expect((error as ValidationError).reason).toBe('recurrence_invalid');
       expect((error as ValidationError).message).toBe('count and until cannot both be set');
     });
-
-    it('sends recurrence: null in the update body', async () => {
-      const apiClient = new ApiClient(validConfig);
-      apiClient.setCredentials(tokens);
-      const bodies: unknown[] = [];
-      apiClient.axiosInstance.defaults.adapter = async (config) => {
-        bodies.push(config.data);
-        return { data: { id: 'e1' }, status: 200, statusText: 'OK', headers: {}, config };
-      };
-
-      await new Events(apiClient).update({
-        provider: ProviderEnum.Google,
-        calendarId: 'cal1',
-        eventId: 'e1',
-        recurrence: null,
-      });
-
-      expect(JSON.parse(bodies[0] as string)).toEqual({
-        provider: 'google',
-        calendarId: 'cal1',
-        eventId: 'e1',
-        recurrence: null,
-      });
-    });
   });
 
   describe('getConfig', () => {

@@ -391,9 +391,9 @@ export interface EventUpdateData extends Omit<Partial<EventCreateData>, 'recurre
   updateMode?: RecurrenceUpdateMode;
   /**
    * Replaces the whole rule of a series; a changed rule keeps the exceptions that still fall on it. Leave it out to keep
-   * the rule; `null` removes it, and the series becomes a single event.
+   * the rule. An update cannot turn a series into a single event: delete the series and create the event again.
    */
-  recurrence?: RecurrenceRule | EventRecurrence | null;
+  recurrence?: RecurrenceRule | EventRecurrence;
 }
 
 export type CreateEventData = EventCreateData;

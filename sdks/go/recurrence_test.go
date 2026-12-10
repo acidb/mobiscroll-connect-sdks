@@ -98,90 +98,15 @@ func decodeBody(t *testing.T, body []byte) map[string]json.RawMessage {
 	return sent
 }
 
-func TestEvents_UpdateRemoveRecurrenceSendsNull(t *testing.T) {
-	c, srv := newWriteTestClient(t, `{"id":"series123","provider":"google","calendarId":"primary","title":"Review"}`)
-	ev, err := c.Events().Update(context.Background(), &mobiscroll.EventUpdateData{
-		Provider: mobiscroll.ProviderGoogle, CalendarID: "primary", EventID: "series123", Title: "Review",
-		RemoveRecurrence: true,
-	})
-	if err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-	if ev.Recurrence != nil {
-		t.Errorf("a series turned single has no Recurrence: %+v", ev.Recurrence)
-	}
-	req := srv.Requests()[0]
-	if req.Method != "PUT" || req.Path != "/api/event" {
-		t.Fatalf("unexpected request: %s %s", req.Method, req.Path)
-	}
-	const want = `{"provider":"google","calendarId":"primary","eventId":"series123","title":"Review","recurrence":null}`
-	if got := string(req.Body); got != want {
-		t.Errorf("body:\n got %s\nwant %s", got, want)
-	}
-	if got := strings.Count(string(req.Body), `"recurrence"`); got != 1 {
-		t.Errorf("recurrence must appear exactly once, found %d: %s", got, req.Body)
-	}
-}
-
-func TestEvents_UpdateRemoveRecurrenceKeepsEveryOtherField(t *testing.T) {
-	c, srv := newWriteTestClient(t, `{"id":"series123","provider":"google","calendarId":"c1","title":"x"}`)
-	data := legacyUpdateData()
-	data.Recurrence = nil
-	data.RemoveRecurrence = true
-	if _, err := c.Events().Update(context.Background(), data); err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-	var want map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(goldenUpdateFull), &want); err != nil {
-		t.Fatal(err)
-	}
-	want["recurrence"] = json.RawMessage("null")
-	got := decodeBody(t, srv.Requests()[0].Body)
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("body:\n got %s\nwant the 1.7 body with recurrence null", srv.Requests()[0].Body)
-	}
-}
-
-func TestEvents_UpdateRemoveRecurrenceIsRetriedAfterARefresh(t *testing.T) {
-	srv := testsupport.NewMockServer(t)
-	srv.Enqueue(testsupport.MockResponse{Status: 401, Body: `{"message":"expired"}`, Headers: map[string]string{"Content-Type": "application/json"}})
-	srv.EnqueueJSON(`{"access_token":"new","refresh_token":"rt2"}`)
-	srv.EnqueueJSON(`{"id":"series123","provider":"google","calendarId":"c1","title":"x"}`)
-	c := mobiscroll.NewClient("id", "secret", "https://app/cb", mobiscroll.WithBaseURL(srv.URL+"/api"))
-	c.SetCredentials(&mobiscroll.TokenResponse{AccessToken: "at", RefreshToken: "rt"})
-
+func TestEvents_UpdateWithoutRecurrenceSendsNoRecurrenceKey(t *testing.T) {
+	c, srv := newWriteTestClient(t, seriesMasterJSON)
 	if _, err := c.Events().Update(context.Background(), &mobiscroll.EventUpdateData{
-		Provider: mobiscroll.ProviderGoogle, CalendarID: "c1", EventID: "series123", RemoveRecurrence: true,
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "primary", EventID: "series123", Title: "Renamed",
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	reqs := srv.Requests()
-	if len(reqs) != 3 {
-		t.Fatalf("expected 3 requests, got %d", len(reqs))
-	}
-	for _, i := range []int{0, 2} {
-		if got := decodeBody(t, reqs[i].Body)["recurrence"]; string(got) != "null" {
-			t.Errorf("request %d recurrence = %s, want null", i, got)
-		}
-	}
-}
-
-func TestEvents_UpdateRemoveRecurrenceWithRecurrenceIsAValidationError(t *testing.T) {
-	c, srv := newWriteTestClient(t)
-	_, err := c.Events().Update(context.Background(), &mobiscroll.EventUpdateData{
-		Provider: mobiscroll.ProviderGoogle, CalendarID: "c1", EventID: "e1",
-		Recurrence:       &mobiscroll.RecurrenceRule{Frequency: "DAILY"},
-		RemoveRecurrence: true,
-	})
-	var ve *mobiscroll.ValidationError
-	if !errors.As(err, &ve) {
-		t.Fatalf("expected *ValidationError, got %T: %v", err, err)
-	}
-	if ve.Code() != "VALIDATION_ERROR" || ve.Reason != "" {
-		t.Errorf("unexpected error: %+v", ve)
-	}
-	if n := srv.RequestCount(); n != 0 {
-		t.Errorf("no request may be sent, got %d", n)
+	if _, ok := decodeBody(t, srv.Requests()[0].Body)["recurrence"]; ok {
+		t.Errorf("a nil Recurrence must not be sent (the API keeps the rule): %s", srv.Requests()[0].Body)
 	}
 }
 

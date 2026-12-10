@@ -342,10 +342,8 @@ type EventConferenceData struct {
 // UpdateMode. UpdateMode "following" splits the series at the occurrence, and
 // the returned event is the new series, with a new ID.
 //
-// Recurrence replaces the whole rule of a series, and nil keeps the rule.
-// RemoveRecurrence removes it, so the series becomes a single event; combined
-// with a non-nil Recurrence, Events.Update returns a *ValidationError without
-// sending a request. A returned EventRecurrence can be sent back as
+// Recurrence replaces the whole rule of a series, and nil keeps the rule; an
+// update cannot turn a series into a single event. A returned EventRecurrence can be sent back as
 // Recurrence with its Rule method.
 type EventUpdateData struct {
 	Provider         Provider        `json:"provider"`
@@ -370,11 +368,6 @@ type EventUpdateData struct {
 	// ConferenceData holds conference options, e.g. AutoGenerate to create a
 	// provider meeting link.
 	ConferenceData *EventConferenceData `json:"conferenceData,omitempty"`
-	// RemoveRecurrence, when true, removes the recurrence rule of the series:
-	// Events.Update sends "recurrence":null. It is not a JSON field of its own
-	// (json:"-"), and false, the default, sends no recurrence key unless
-	// Recurrence is set. Available from version 1.8.0.
-	RemoveRecurrence bool `json:"-"`
 }
 
 // EventDeleteParams is the input to Events.Delete.

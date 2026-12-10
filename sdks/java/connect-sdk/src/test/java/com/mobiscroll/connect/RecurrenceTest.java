@@ -253,107 +253,15 @@ class RecurrenceTest {
         assertThat(back.getRecurrence().getBySetPos()).containsExactly(-1);
     }
 
-    // ---- removing a rule on update -----------------------------------------------------------------------------
+    // ---- keeping the rule on update -----------------------------------------------------------------------------
 
-    @Test void updateRemoveRecurrenceSendsNull() throws Exception {
-        server.enqueue(new MockResponse().setBody(
-                "{\"id\":\"series123\",\"provider\":\"google\",\"calendarId\":\"primary\",\"title\":\"Review\"}"));
-
-        CalendarEvent updated = client.events().update(EventUpdateData.builder()
-                .provider(Provider.GOOGLE).calendarId("primary").eventId("series123").title("Review")
-                .removeRecurrence().build());
-
-        assertThat(updated.getRecurrence()).isNull();
-        RecordedRequest req = server.takeRequest();
-        assertThat(req.getMethod()).isEqualTo("PUT");
-        assertThat(req.getPath()).isEqualTo("/api/event");
-        assertThat(req.getBody().readUtf8()).isEqualTo(
-                "{\"provider\":\"google\",\"calendarId\":\"primary\",\"eventId\":\"series123\",\"title\":\"Review\","
-                        + "\"recurrence\":null}");
-    }
-
-    @Test void updateRemoveRecurrenceKeepsEveryOtherField() throws Exception {
-        server.enqueue(new MockResponse().setBody("{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
-        server.enqueue(new MockResponse().setBody("{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
-        EventUpdateData.Builder fields = EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1")
-                .eventId("occ").recurringEventId("ser").updateMode("following").title("T").description("D")
-                .location("L").start(START).end(START.plusHours(1)).allDay(false).attendees(List.of("a@x.com"))
-                .custom(Map.of("k", "v")).availability("busy").privacy("private").status("confirmed")
-                .conference("https://m.example/x");
-
-        client.events().update(fields.build());
-        client.events().update(fields.removeRecurrence().build());
-
-        JsonNode without = takeBody();
-        JsonNode removing = takeBody();
-        assertThat(without.has("recurrence")).isFalse();
-        assertThat(removing.get("recurrence").isNull()).isTrue();
-        ((com.fasterxml.jackson.databind.node.ObjectNode) removing).remove("recurrence");
-        assertThat(removing).isEqualTo(without);
-    }
-
-    @Test void updateSendsNoRecurrenceKeyWhenRemoveIsFalseOrUnset() throws Exception {
-        server.enqueue(new MockResponse().setBody("{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
+    @Test void updateWithoutARecurrenceSendsNoRecurrenceKey() throws Exception {
         server.enqueue(new MockResponse().setBody("{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
 
-        EventUpdateData unset = EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e").build();
-        EventUpdateData explicitFalse = EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1")
-                .eventId("e").removeRecurrence(false).build();
-        assertThat(unset.isRemoveRecurrence()).isFalse();
-        assertThat(explicitFalse.isRemoveRecurrence()).isFalse();
-        client.events().update(unset);
-        client.events().update(explicitFalse);
+        client.events().update(EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e")
+                .title("T").build());
 
         assertThat(takeBody().has("recurrence")).isFalse();
-        assertThat(takeBody().has("recurrence")).isFalse();
-    }
-
-    @Test void removeRecurrenceIsNotAJsonFieldOfItsOwn() throws Exception {
-        EventUpdateData data = EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e")
-                .removeRecurrence().build();
-        assertThat(data.isRemoveRecurrence()).isTrue();
-        assertThat(data.getRecurrence()).isNull();
-        assertThat(mapper.writeValueAsString(data)).doesNotContain("removeRecurrence")
-                .isEqualTo("{\"provider\":\"google\",\"calendarId\":\"c1\",\"eventId\":\"e\",\"recurrence\":null}");
-    }
-
-    @Test void theLastCallWinsOnTheBuilderFlag() {
-        EventUpdateData data = EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e")
-                .removeRecurrence().removeRecurrence(false)
-                .recurrence(RecurrenceRule.builder().frequency("DAILY").build()).build();
-        assertThat(data.isRemoveRecurrence()).isFalse();
-        assertThat(data.getRecurrence().getFrequency()).isEqualTo("DAILY");
-    }
-
-    @Test void updateRemoveRecurrenceIsRetriedAfterATokenRefresh() throws Exception {
-        server.enqueue(new MockResponse().setResponseCode(401).setBody("{\"error\":\"expired\"}"));
-        server.enqueue(new MockResponse().setBody(
-                "{\"access_token\":\"access-2\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-2\"}"));
-        server.enqueue(new MockResponse().setBody("{\"id\":\"series123\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
-
-        client.events().update(EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1")
-                .eventId("series123").removeRecurrence().build());
-
-        RecordedRequest first = server.takeRequest();
-        server.takeRequest(); // the refresh
-        RecordedRequest retry = server.takeRequest();
-        assertThat(first.getBody().readUtf8()).endsWith("\"recurrence\":null}");
-        assertThat(retry.getBody().readUtf8()).endsWith("\"recurrence\":null}");
-        assertThat(retry.getHeader("Authorization")).isEqualTo("Bearer access-2");
-    }
-
-    @Test void removeRecurrenceWithARecurrenceIsAValidationErrorAndSendsNoRequest() {
-        RecurrenceRule rule = RecurrenceRule.builder().frequency("DAILY").build();
-
-        assertThatThrownBy(() -> EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e1")
-                .recurrence(rule).removeRecurrence().build())
-                .isInstanceOf(ValidationException.class)
-                .satisfies(t -> assertThat(((ValidationException) t).getReason()).isNull());
-        // Whichever is set last, and with the explicit form.
-        assertThatThrownBy(() -> EventUpdateData.builder().provider(Provider.GOOGLE).calendarId("c1").eventId("e1")
-                .removeRecurrence(true).recurrence(rule).build())
-                .isInstanceOf(ValidationException.class);
-        assertThat(server.getRequestCount()).isZero();
     }
 
     // ---- update modes ------------------------------------------------------------------------------------------

@@ -238,120 +238,17 @@ public class RecurrenceTests
         Assert.Equal(new[] { -1 }, back.Recurrence.BySetPos);
     }
 
-    // ---- removing a rule on update -------------------------------------------------------------
+    // ---- keeping the rule on update --------------------------------------------------------------
 
     [Fact]
-    public async Task UpdateAsync_RemoveRecurrenceSendsNull()
+    public async Task UpdateAsync_SendsNoRecurrenceKeyWithoutARecurrence()
     {
-        var (client, handler) = Setup((HttpStatusCode.OK, """{"id":"series123","provider":"google","calendarId":"primary","title":"Review"}"""));
-        using var _ = client;
-
-        var updated = await client.Events.UpdateAsync(new EventUpdateData
-        {
-            Provider = Provider.Google,
-            CalendarId = "primary",
-            EventId = "series123",
-            Title = "Review",
-            RemoveRecurrence = true,
-        });
-
-        Assert.Null(updated.Recurrence);
-        Assert.Equal(HttpMethod.Put, handler.Requests[0].Method);
-        Assert.EndsWith("/event", handler.Requests[0].Uri.AbsolutePath);
-        Assert.Equal(
-            """{"eventId":"series123","provider":"google","calendarId":"primary","title":"Review","start":"0001-01-01T00:00:00","end":"0001-01-01T00:00:00","recurrence":null}""",
-            handler.Requests[0].Body);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_RemoveRecurrenceChangesNothingButTheRecurrenceKey()
-    {
-        var (client, handler) = Setup((HttpStatusCode.OK, "{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"), (HttpStatusCode.OK, "{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
-        using var _ = client;
-        var data = RecurrenceCompatCases.UpdateFull();
-        data.Recurrence = null;
-
-        await client.Events.UpdateAsync(data);
-        data.RemoveRecurrence = true;
-        await client.Events.UpdateAsync(data);
-
-        var without = handler.Requests[0].Body!;
-        var removing = handler.Requests[1].Body!;
-        Assert.DoesNotContain("recurrence", without);
-        Assert.DoesNotContain("removeRecurrence", removing, StringComparison.OrdinalIgnoreCase);
-        // The key sits where the rule does: between attendees and custom.
-        Assert.Equal(without.Replace("\"attendees\":[\"a@x.com\"],", "\"attendees\":[\"a@x.com\"],\"recurrence\":null,"), removing);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_SendsNoRecurrenceKeyWhenRemoveRecurrenceIsFalse()
-    {
-        var (client, handler) = Setup((HttpStatusCode.OK, "{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"), (HttpStatusCode.OK, "{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
+        var (client, handler) = Setup((HttpStatusCode.OK, "{\"id\":\"e\",\"provider\":\"google\",\"calendarId\":\"c1\"}"));
         using var _ = client;
 
         await client.Events.UpdateAsync(RecurrenceCompatCases.UpdateMin());
-        var explicitFalse = RecurrenceCompatCases.UpdateMin();
-        explicitFalse.RemoveRecurrence = false;
-        await client.Events.UpdateAsync(explicitFalse);
 
         Assert.DoesNotContain("recurrence", handler.Requests[0].Body);
-        Assert.DoesNotContain("recurrence", handler.Requests[1].Body);
-    }
-
-    [Fact]
-    public void RemoveRecurrence_IsNotAJsonFieldOfItsOwn()
-    {
-        var data = RecurrenceCompatCases.UpdateMin();
-        data.RemoveRecurrence = true;
-
-        foreach (var options in new[] { ApiClient.JsonOptions, new JsonSerializerOptions() })
-        {
-            Assert.DoesNotContain("emoveRecurrence", JsonSerializer.Serialize(data, options));
-        }
-        Assert.False(JsonSerializer.Deserialize<EventUpdateData>("""{"removeRecurrence":true}""", ApiClient.JsonOptions)!.RemoveRecurrence);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_RemoveRecurrenceIsResentAfterATokenRefresh()
-    {
-        var (client, handler) = Setup(
-            (HttpStatusCode.Unauthorized, """{"message":"expired"}"""),
-            (HttpStatusCode.OK, """{"access_token":"at2","token_type":"Bearer","expires_in":3600}"""),
-            (HttpStatusCode.OK, """{"id":"series123","provider":"google","calendarId":"c1"}"""));
-        using var _ = client;
-
-        await client.Events.UpdateAsync(new EventUpdateData
-        {
-            Provider = Provider.Google,
-            CalendarId = "c1",
-            EventId = "series123",
-            RemoveRecurrence = true,
-        });
-
-        Assert.Equal(3, handler.Requests.Count);
-        Assert.EndsWith("\"recurrence\":null}", handler.Requests[0].Body);
-        Assert.Equal(handler.Requests[0].Body, handler.Requests[2].Body);
-        Assert.Equal("Bearer at2", handler.Requests[2].Headers["Authorization"]);
-    }
-
-    [Fact]
-    public async Task UpdateAsync_RemoveRecurrenceWithARecurrenceThrowsBeforeAnyRequest()
-    {
-        var (client, handler) = Setup();
-        using var _ = client;
-
-        var ex = await Assert.ThrowsAsync<ValidationException>(() => client.Events.UpdateAsync(new EventUpdateData
-        {
-            Provider = Provider.Google,
-            CalendarId = "c1",
-            EventId = "e1",
-            Recurrence = new RecurrenceRule { Frequency = "DAILY" },
-            RemoveRecurrence = true,
-        }));
-
-        Assert.Null(ex.Reason);
-        Assert.Equal("VALIDATION_ERROR", ex.CodeString);
-        Assert.Empty(handler.Requests);
     }
 
     // ---- update modes --------------------------------------------------------------------------

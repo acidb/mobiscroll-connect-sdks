@@ -240,21 +240,7 @@ Console.WriteLine(string.Join(", ", series.Recurrence!.Exceptions)); // empty un
 
 A series master (from `Events.ListAsync()` with `SingleEvents = false`, `EventIds` with `SingleEvents = false`, `CreateAsync()`, `UpdateAsync()` and webhook deliveries) has `Recurrence`, an `EventRecurrence` with two read-only values: `Exceptions`, the original start of every deleted or changed occurrence (a `List<string>` such as `"20270427T080000Z"`, not parsed, empty when there are none), and `Lossy`, `true` when the rule has a part no field describes. `Frequency` is `null` for a rule repeating more often than daily. Occurrences and single events have no recurrence (`Recurrence` is `null`); an occurrence's `RecurringEventId` names the series.
 
-On `Events.UpdateAsync()`, `Recurrence` replaces the whole rule, leaving it `null` keeps it, and `RemoveRecurrence = true` removes it (the series becomes a single event); the request then has `"recurrence":null`. `RemoveRecurrence = true` together with a `Recurrence` makes `UpdateAsync()` throw a `ValidationException` and send no request. `series.Recurrence.ToRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back; for a recurrence with `Frequency` `null` the rule's `Frequency` is `null` as well. `UpdateMode = "following"` on an occurrence (with `RecurringEventId`) splits the series and returns the new series, with a new ID.
-
-```csharp
-await client.Events.UpdateAsync(new EventUpdateData
-{
-    Provider         = Provider.Google,
-    CalendarId       = "primary",
-    EventId          = series.Id,
-    RemoveRecurrence = true,
-    // Title, Start and End are always sent, so pass the event's current values
-    Title            = series.Title,
-    Start            = series.Start,
-    End              = series.End,
-});
-```
+On `Events.UpdateAsync()`, `Recurrence` replaces the whole rule, and leaving it `null` keeps it. An update cannot turn a series into a single event: delete the series and create the event again. `series.Recurrence.ToRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back; for a recurrence with `Frequency` `null` the rule's `Frequency` is `null` as well. `UpdateMode = "following"` on an occurrence (with `RecurringEventId`) splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws a `ValidationException` whose `Reason` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
 

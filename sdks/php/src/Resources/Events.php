@@ -27,7 +27,8 @@ class Events
 
     /**
      * Format DateTime fields to ISO 8601 strings and serialize a returned EventRecurrence. A `recurrence` of
-     * `null` that is present stays in the body and is sent as JSON `null`; an absent key is not sent.
+     * `null` that is present stays in the body and is sent as JSON `null`, as in 1.7.x (the API keeps the rule, as
+     * for an absent key); an absent key is not sent.
      *
      * @param array<string, mixed> $event
      * @return array<string, mixed>
@@ -231,9 +232,9 @@ class Events
      *     `recurringEventId`: the occurrence, the whole series, or `'following'`, which splits the series: the
      *     occurrences from this one on become a new series with a new ID, and the returned event is that new series
      *   - recurrence?: array|EventRecurrence|null As in `create()`; replaces the whole rule of a series (a changed
-     *     rule keeps the exceptions that still fall on it). Leave the key out to keep the rule; a present `null`
-     *     removes it (the series becomes a single event) and is sent as JSON `null`. A recurrence returned by the
-     *     API can be sent back (its `exceptions` and `lossy` are ignored)
+     *     rule keeps the exceptions that still fall on it). Leave the key out, or set it to `null`, to keep the
+     *     rule; an update cannot turn a series into a single event (delete the series and create the event again).
+     *     A recurrence returned by the API can be sent back (its `exceptions` and `lossy` are ignored)
      *   - plus any create field: allDay, attendees (email strings), custom, conference, conferenceData,
      *     availability, privacy, status
      * @return CalendarEvent

@@ -84,30 +84,16 @@ func (s *eventsService) Create(ctx context.Context, data *EventCreateData) (*Cal
 // UpdateMode. UpdateMode "following" splits the series at the occurrence, and
 // the returned event is the new series, with a new ID.
 //
-// Recurrence replaces the whole rule of a series, and nil keeps it.
-// RemoveRecurrence removes it (the request body then has "recurrence":null),
-// so the series becomes a single event. RemoveRecurrence together with a
-// non-nil Recurrence returns a *ValidationError and sends no request. A rule
-// the API rejects returns a *ValidationError whose Reason is
-// "recurrence_invalid" or "recurrence_unsupported".
+// Recurrence replaces the whole rule of a series, and nil keeps it. An update
+// cannot turn a series into a single event: delete the series and create the
+// event again. A rule the API rejects returns a *ValidationError whose Reason
+// is "recurrence_invalid" or "recurrence_unsupported".
 func (s *eventsService) Update(ctx context.Context, data *EventUpdateData) (*CalendarEvent, error) {
 	if data == nil {
 		return nil, errors.New("mobiscroll: EventUpdateData must not be nil")
 	}
-	var body any = data
-	if data.RemoveRecurrence {
-		if data.Recurrence != nil {
-			return nil, &ValidationError{Message: "mobiscroll: EventUpdateData.RemoveRecurrence and Recurrence cannot be combined"}
-		}
-		// The outer Recurrence shadows the embedded one, so exactly one
-		// "recurrence":null is written next to the unchanged fields.
-		body = struct {
-			EventUpdateData
-			Recurrence json.RawMessage `json:"recurrence"`
-		}{*data, json.RawMessage("null")}
-	}
 	out := &CalendarEvent{}
-	if err := s.api.do(ctx, http.MethodPut, "/event", "", body, out); err != nil {
+	if err := s.api.do(ctx, http.MethodPut, "/event", "", data, out); err != nil {
 		return nil, err
 	}
 	return out, nil

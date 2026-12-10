@@ -109,16 +109,7 @@ fmt.Println(series.Recurrence.Exceptions) // [] until an occurrence is deleted o
 
 A series master (from `Events().List` with `SingleEvents: mobiscroll.Ptr(false)`, `EventIDs` with `SingleEvents` false, `Create`, `Update` and webhook deliveries) has `Recurrence`, an `*EventRecurrence` with two read-only fields: `Exceptions`, the original start of every deleted or changed occurrence (strings such as `"20270427T080000Z"`, not parsed), and `Lossy`, `true` when the rule has a part no field describes. `Frequency` is `""` for a rule repeating more often than daily. Occurrences and single events have no `Recurrence` (it is nil); an occurrence's `RecurringEventID` names the series.
 
-On `Events().Update`, `Recurrence` replaces the whole rule, nil keeps it, and `RemoveRecurrence: true` removes it (the series becomes a single event); the request then has `"recurrence":null`. `RemoveRecurrence` together with a non-nil `Recurrence` returns a `*ValidationError` and sends no request. `series.Recurrence.Rule()` returns the rule part of a returned `EventRecurrence` as a `*RecurrenceRule`, to send it back. `UpdateMode: "following"` on an occurrence (with `RecurringEventID`) splits the series and returns the new series, with a new ID.
-
-```go
-_, err = client.Events().Update(ctx, &mobiscroll.EventUpdateData{
-    Provider:         mobiscroll.ProviderGoogle,
-    CalendarID:       "primary",
-    EventID:          series.ID,
-    RemoveRecurrence: true,
-})
-```
+On `Events().Update`, `Recurrence` replaces the whole rule, and nil keeps it. An update cannot turn a series into a single event: delete the series and create the event again. `series.Recurrence.Rule()` returns the rule part of a returned `EventRecurrence` as a `*RecurrenceRule`, to send it back. `UpdateMode: "following"` on an occurrence (with `RecurringEventID`) splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, returns a `*ValidationError` whose `Reason` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
 

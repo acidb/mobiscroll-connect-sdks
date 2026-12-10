@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Mobiscroll.Connect.Exceptions;
 using Mobiscroll.Connect.Internal;
 using Mobiscroll.Connect.Models;
 
@@ -88,27 +87,19 @@ public sealed class Events
     /// returned event is the new series, with a new ID.
     /// </para>
     /// <para>
-    /// <see cref="EventCreateData.Recurrence"/> replaces the whole rule of a series, and <c>null</c> keeps the rule.
-    /// <see cref="EventUpdateData.RemoveRecurrence"/> removes it (the request body then has <c>"recurrence":null</c>), so
-    /// the series becomes a single event; combined with a <see cref="EventCreateData.Recurrence"/> it throws a
-    /// <see cref="Exceptions.ValidationException"/> before any request is sent. A rule the API rejects throws a
+    /// <see cref="EventCreateData.Recurrence"/> replaces the whole rule of a series, and <c>null</c> keeps the rule. An
+    /// update cannot turn a series into a single event: delete the series and create the event again. A rule the API
+    /// rejects throws a
     /// <see cref="Exceptions.ValidationException"/> whose <see cref="Exceptions.ValidationException.Reason"/> is
     /// <c>"recurrence_invalid"</c> or <c>"recurrence_unsupported"</c>.
     /// </para>
     /// </summary>
-    /// <exception cref="Exceptions.ValidationException">
-    /// <see cref="EventUpdateData.RemoveRecurrence"/> is <c>true</c> and <see cref="EventCreateData.Recurrence"/> is set,
-    /// or the API rejects the request (HTTP 400/422).
-    /// </exception>
+    /// <exception cref="Exceptions.ValidationException">The API rejects the request (HTTP 400/422).</exception>
     public async Task<CalendarEvent> UpdateAsync(EventUpdateData data, CancellationToken ct = default)
     {
         if (data is null)
         {
             throw new ArgumentNullException(nameof(data));
-        }
-        if (data.RemoveRecurrence && data.Recurrence is not null)
-        {
-            throw new ValidationException("RemoveRecurrence cannot be combined with a Recurrence: set one of them.");
         }
         var result = await _client.PutJsonAsync<CalendarEvent>("/event", data, ct).ConfigureAwait(false);
         return result ?? throw new InvalidOperationException("Event update returned no body");

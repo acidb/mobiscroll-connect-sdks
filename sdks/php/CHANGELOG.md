@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- <!-- Events --> [`events()->create()`](https://mobiscroll.com/docs/connect/integration/php-sdk#events-create) and [`events()->update()`](https://mobiscroll.com/docs/connect/integration/php-sdk#events-update) accept `weekStart` and `bySetPos` in `recurrence`, and `events()->update()` accepts `recurrence` set to `null`, which removes the rule of a series.
+- <!-- Events --> [`events()->create()`](https://mobiscroll.com/docs/connect/integration/php-sdk#events-create) and [`events()->update()`](https://mobiscroll.com/docs/connect/integration/php-sdk#events-update) accept `weekStart` and `bySetPos` in `recurrence`.
 - <!-- Events --> Series masters returned by [`events()->list()`](https://mobiscroll.com/docs/connect/integration/php-sdk#events-list), `events()->create()`, `events()->update()` and [`webhooks()->verifyWebhook()`](https://mobiscroll.com/docs/connect/integration/php-sdk#webhooks-verify-webhook) have `recurrence`: the rule of the series, the occurrences that were deleted or changed, and whether the rule could be described in full.
 - <!-- Events --> [`ValidationError`](https://mobiscroll.com/docs/connect/integration/php-sdk#error-handling) has `getReason()`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
 

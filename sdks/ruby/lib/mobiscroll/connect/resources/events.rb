@@ -109,9 +109,10 @@ module Mobiscroll
         # Updates an event.
         #
         # `recurrence` replaces the whole rule of a series; a changed rule keeps the exceptions that
-        # still fall on it. Leave the keyword out to keep the rule; `recurrence: nil` removes it (the
-        # series becomes a single event) and is sent as JSON `null`. A recurrence returned by the API
-        # (EventRecurrence) can be sent back, and a Hash takes the same keys as in #create.
+        # still fall on it. Leave the keyword out, or pass `recurrence: nil`, to keep the rule; an
+        # update cannot turn a series into a single event (delete the series and create the event
+        # again). A recurrence returned by the API (EventRecurrence) can be sent back, and a Hash
+        # takes the same keys as in #create.
         #
         # For an occurrence (`event_id`) of the series `recurring_event_id`, `update_mode` is 'this'
         # (the occurrence), 'all' (the whole series) or 'following': the series is split, the
@@ -160,8 +161,8 @@ module Mobiscroll
           body['privacy'] = params[:privacy] if params.key?(:privacy)
           body['status'] = params[:status] if params.key?(:status)
 
-          # A recurrence that is present stays in the body, nil included: it is sent as JSON null,
-          # which removes the rule on update. Only an absent keyword is not sent.
+          # A recurrence that is present stays in the body, nil included: it is sent as JSON null, as
+          # in 1.7.x, which the API treats like an absent recurrence. Only an absent keyword is not sent.
           body['recurrence'] = recurrence_wire(params[:recurrence]) if params.key?(:recurrence)
 
           body['attendees'] = Array(params[:attendees]).map { |a| attendee_email(a) } if params.key?(:attendees)

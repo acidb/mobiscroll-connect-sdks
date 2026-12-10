@@ -200,16 +200,7 @@ print(series.recurrence.exceptions)  # [] until an occurrence is deleted or chan
 
 A series master (from `events.list(single_events=False)`, `event_ids` with `single_events=False`, `create`, `update` and webhook deliveries) has `recurrence`, an `EventRecurrence` with two read-only fields: `exceptions`, the original start of every deleted or changed occurrence (strings such as `"20270427T080000Z"`, not parsed), and `lossy`, `True` when the rule has a part no field describes. `frequency` is `None` for a rule repeating more often than daily. Occurrences have no `recurrence` (it is `None`); their `recurring_event_id` names the series.
 
-On `events.update()`, `recurrence` replaces the whole rule, leaving the key out keeps the rule, and `None` removes it (the series becomes a single event). The key has to be present: `{"recurrence": None}` is sent as JSON `null`, while an update without the key sends no `recurrence` at all. A returned `EventRecurrence` can be sent back as it is. `update_mode="following"` on an occurrence splits the series and returns the new series, with a new ID.
-
-```python
-client.events.update({
-    "provider": "google",
-    "calendar_id": "primary",
-    "event_id": series.id,
-    "recurrence": None,
-})
-```
+On `events.update()`, `recurrence` replaces the whole rule, and leaving the key out or setting it to `None` keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. A returned `EventRecurrence` can be sent back as it is. `update_mode="following"` on an occurrence splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, raises `ValidationError` with `reason` set to `"recurrence_invalid"` or `"recurrence_unsupported"`.
 

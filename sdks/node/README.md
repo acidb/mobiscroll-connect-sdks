@@ -148,11 +148,7 @@ console.log(series.recurrence?.exceptions); // [] until an occurrence is deleted
 
 A series master (from `events.list({ singleEvents: false })`, `eventIds` with `singleEvents: false`, `create`, `update` and webhook deliveries) has `recurrence` with two read-only fields: `exceptions`, the original start of every deleted or changed occurrence, and `lossy`, `true` when the rule has a part no field describes. Occurrences have no `recurrence`; their `recurringEventId` names the series.
 
-On `events.update()`, `recurrence` replaces the whole rule, leaving it out keeps the rule, and `null` removes it (the series becomes a single event). `updateMode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
-
-```ts
-await client.events.update({ provider: 'google', calendarId: 'primary', eventId: series.id, recurrence: null });
-```
+On `events.update()`, `recurrence` replaces the whole rule, and leaving it out keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. `updateMode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws `ValidationError` with `reason` set to `recurrence_invalid` or `recurrence_unsupported`.
 

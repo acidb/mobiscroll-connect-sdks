@@ -87,7 +87,7 @@ def build_event_payload(event: Mapping[str, Any]) -> dict[str, Any]:
     forms (``by_set_pos``), or an :class:`~mobiscroll_connect.EventRecurrence` returned by the
     API; both are sent in the wire format. When a dict has both forms of a field, the API's
     name wins. A ``recurrence`` of ``None`` that is present stays in the payload and is sent
-    as JSON ``null``, which removes the rule on update; only absent keys are not sent.
+    as JSON ``null``, which the API treats like an absent ``recurrence`` (the rule is kept).
     """
     snake_to_camel = {
         "calendar_id": "calendarId",

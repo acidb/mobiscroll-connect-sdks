@@ -132,9 +132,9 @@ class Events:
         ``event_id``.
 
         ``recurrence`` replaces the whole rule of a series; a changed rule keeps the
-        exceptions that still fall on it. Leave the key out to keep the rule; ``None``
-        removes it (the series becomes a single event) and is sent as JSON ``null``. A
-        recurrence returned by the API (:class:`~mobiscroll_connect.EventRecurrence`) can be
+        exceptions that still fall on it. Leave the key out, or set it to ``None``, to keep
+        the rule; an update cannot turn a series into a single event (delete the series and
+        create the event again). A recurrence returned by the API (:class:`~mobiscroll_connect.EventRecurrence`) can be
         sent back.
 
         For an occurrence (``event_id``) of the series ``recurring_event_id``,

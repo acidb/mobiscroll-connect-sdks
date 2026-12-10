@@ -376,25 +376,6 @@ describe('Events Resource', () => {
       expect(result.events[0].recurrence).toEqual(master.recurrence);
     });
 
-    it('sends recurrence: null on update to remove the rule', async () => {
-      mockApiClient.put.mockResolvedValue({
-        data: { ...master, recurrence: undefined },
-        status: 200,
-        headers: {},
-      });
-      const data: UpdateEventData & { provider: ProviderEnum } = {
-        provider: ProviderEnum.Microsoft,
-        calendarId: 'cal1',
-        eventId: 'series1',
-        recurrence: null,
-      };
-
-      await events.update(data);
-
-      const body = mockApiClient.put.mock.calls[0][1] as Record<string, unknown>;
-      expect(body).toHaveProperty('recurrence', null);
-      expect(JSON.parse(JSON.stringify(body)).recurrence).toBeNull();
-    });
 
     it('accepts a returned recurrence back on update', async () => {
       mockApiClient.put.mockResolvedValue({ data: master, status: 200, headers: {} });

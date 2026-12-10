@@ -215,16 +215,7 @@ print_r($series->recurrence->exceptions); // [] until an occurrence is deleted o
 
 A series master has `recurrence`. `create()`, `update()` and webhook deliveries return it as an `EventRecurrence` (`->frequency`, `->interval`, `->count`, `->until`, `->byDay`, `->byMonthDay`, `->byMonth`, `->bySetPos`, `->weekStart`, plus two read-only properties): `exceptions`, the original start of every deleted or changed occurrence (strings such as `'20270427T080000Z'`, not parsed, `[]` when there are none), and `lossy`, `true` when the rule has a part no field describes. `frequency` is `null` for a rule repeating more often than daily. `events()->list()` returns plain arrays, so there (with `singleEvents` `false`, or `eventIds` with `singleEvents` `false`) the master has `$event['recurrence']`, an array with the same keys. Occurrences have no `recurrence` (`null` on the model, no key in the list array); their `recurringEventId` names the series.
 
-On `events()->update()`, `recurrence` replaces the whole rule, leaving the key out keeps the rule, and `null` removes it (the series becomes a single event). The key has to be present: `['recurrence' => null]` is sent as JSON `null`, while an update without the key sends no `recurrence` at all. A returned `EventRecurrence` can be sent back as it is. `'updateMode' => 'following'` on an occurrence splits the series and returns the new series, with a new ID.
-
-```php
-$client->events()->update([
-    'provider' => 'google',
-    'calendarId' => 'primary',
-    'eventId' => $series->id,
-    'recurrence' => null,
-]);
-```
+On `events()->update()`, `recurrence` replaces the whole rule, and leaving the key out or setting it to `null` keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. A returned `EventRecurrence` can be sent back as it is. `'updateMode' => 'following'` on an occurrence splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws `ValidationError` with `getReason()` returning `'recurrence_invalid'` or `'recurrence_unsupported'`.
 

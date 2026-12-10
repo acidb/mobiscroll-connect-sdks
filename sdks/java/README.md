@@ -108,16 +108,7 @@ System.out.println(series.getRecurrence().getExceptions()); // [] until an occur
 
 A series master (from `events().list()` with `singleEvents(false)`, `eventIds` with `singleEvents(false)`, `create()`, `update()` and webhook deliveries) has `getRecurrence()`, an `EventRecurrence` with two read-only values: `getExceptions()`, the original start of every deleted or changed occurrence (a `List<String>` such as `"20270427T080000Z"`, not parsed, empty when there are none), and `isLossy()`, `true` when the rule has a part no field describes. `getFrequency()` is `null` for a rule repeating more often than daily. Occurrences and single events have no recurrence (`getRecurrence()` is `null`); an occurrence's `getRecurringEventId()` names the series.
 
-On `events().update()`, `recurrence` replaces the whole rule, leaving it unset keeps it, and `removeRecurrence()` removes it (the series becomes a single event); the request then has `"recurrence":null`. `removeRecurrence()` together with a `recurrence` makes `build()` throw a `ValidationException` and sends no request. `series.getRecurrence().toRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back. `updateMode("following")` on an occurrence (with `recurringEventId`) splits the series and returns the new series, with a new ID.
-
-```java
-client.events().update(EventUpdateData.builder()
-    .provider(Provider.GOOGLE)
-    .calendarId("primary")
-    .eventId(series.getId())
-    .removeRecurrence()
-    .build());
-```
+On `events().update()`, `recurrence` replaces the whole rule, and leaving it unset keeps it. An update cannot turn a series into a single event: delete the series and create the event again. `series.getRecurrence().toRule()` returns the rule part of a returned `EventRecurrence` as a `RecurrenceRule`, to send it back. `updateMode("following")` on an occurrence (with `recurringEventId`) splits the series and returns the new series, with a new ID.
 
 A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws a `ValidationException` whose `getReason()` is `"recurrence_invalid"` or `"recurrence_unsupported"`.
 

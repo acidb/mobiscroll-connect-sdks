@@ -5,7 +5,6 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 using System.Threading.Tasks;
 using Mobiscroll.Connect.Exceptions;
@@ -34,27 +33,7 @@ public sealed class ApiClient : IDisposable
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
         Converters = { new ProviderJsonConverter() },
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { WriteRemovedRecurrence } },
     };
-
-    /// <summary>
-    /// Writes <c>"recurrence":null</c> for an <see cref="EventUpdateData"/> with <see cref="EventUpdateData.RemoveRecurrence"/>,
-    /// where <c>WhenWritingNull</c> would leave the key out. The property keeps its place, so every other body is unchanged.
-    /// </summary>
-    private static void WriteRemovedRecurrence(JsonTypeInfo typeInfo)
-    {
-        if (typeInfo.Type != typeof(EventUpdateData))
-        {
-            return;
-        }
-        foreach (var property in typeInfo.Properties)
-        {
-            if (property.Name == "recurrence")
-            {
-                property.ShouldSerialize = (parent, value) => value is not null || ((EventUpdateData)parent).RemoveRecurrence;
-            }
-        }
-    }
 
     public ApiClient(MobiscrollConnectConfig config, HttpClient? httpClient = null, string? baseUrl = null)
     {

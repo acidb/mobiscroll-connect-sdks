@@ -98,7 +98,7 @@ cd minimal-app && go run .                         # run the demo (needs env var
 | `config.go` | `ClientOption`s; default base URL + timeout |
 | `provider.go` | `Provider` string-enum + constants |
 | `errors.go` | Typed errors + `MobiscrollError` interface + `mapResponseError` |
-| `models.go` | All request/response DTOs; `Ptr[T]` helper. `RecurrenceRule` is the input rule; `EventRecurrence` (`CalendarEvent.Recurrence`, series masters only; `Exceptions` strings, `Lossy`, `Rule()` gives the rule back) is the response; `EventUpdateData.RemoveRecurrence` removes a rule |
+| `models.go` | All request/response DTOs; `Ptr[T]` helper. `RecurrenceRule` is the input rule; `EventRecurrence` (`CalendarEvent.Recurrence`, series masters only; `Exceptions` strings, `Lossy`, `Rule()` gives the rule back) is the response |
 | `transport.go` | `apiClient`: Bearer injection, 401 retry, singleflight refresh, request marshalling |
 | `auth.go` | `authService`: OAuth flow + connection status + disconnect + revoke |
 | `calendars.go` | `calendarsService.List` |
@@ -130,7 +130,7 @@ cd minimal-app && go run .                         # run the demo (needs env var
 - Token-exchange and refresh send both `Authorization: Basic` AND a `CLIENT_ID` header.
 - `Auth.Disconnect` uses `POST` (matches Node/Python/PHP/.NET/Java).
 - `Auth.Revoke` goes through `doNoRefresh` so revoking can never mint new tokens, and clears the stored credentials only when it revoked them (empty `token` argument).
-- `EventUpdateData.RemoveRecurrence` is `json:"-"`; `Events.Update` sends `"recurrence":null` by marshalling a local struct that embeds `EventUpdateData` and shadows `Recurrence` with a `json.RawMessage("null")` (no `MarshalJSON` on the public type, so embedders of `EventUpdateData` are not affected). `RemoveRecurrence` with a non-nil `Recurrence` returns a `*ValidationError` before any request. The JSON of every Go SDK 1.7.x input must stay byte-for-byte the same: new struct fields go at the end and have `omitempty` or `json:"-"`; `recurrence_compat_test.go` pins the 1.7.x output.
+- There is no way to send `"recurrence":null`: the API treats it like an absent `recurrence` (it keeps the rule, decided 2026-12-10), so `EventUpdateData` has no remove flag. The JSON of every Go SDK 1.7.x input must stay byte-for-byte the same: new struct fields go at the end and have `omitempty` or `json:"-"`; `recurrence_compat_test.go` pins the 1.7.x output.
 - `ValidationError.Reason` is read from the error body's `code` only when it is a JSON string (`extractReason`); `Error()` and `Code()` are unchanged.
 - `Events.List`'s `calendarIds` is a `map[Provider][]string` JSON-encoded into a single query parameter — matches the cross-SDK wire format.
 - Webhook verification: the key cache is **per keys URL, process-wide** (customers often create a client per request), fetched lazily, refreshed per `Cache-Control`, re-fetched at most once a minute after a failed match, and keeps the last good keys when a fetch fails. Concurrent callers wait on one in-flight fetch, which is detached from any single caller's ctx. The pinned `WithWebhookPublicKey` key is used **only when no fetched keys exist** — merging it in would keep a retired (possibly compromised) key valid. The fetch uses `apiClient.keysHTTP` (no Bearer, 10 s timeout), never the authenticated path.
