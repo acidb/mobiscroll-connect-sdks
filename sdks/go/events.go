@@ -84,13 +84,17 @@ func (s *eventsService) Create(ctx context.Context, data *EventCreateData) (*Cal
 // UpdateMode. UpdateMode "following" splits the series at the occurrence, and
 // the returned event is the new series, with a new ID.
 //
-// Recurrence replaces the whole rule of a series, and nil keeps it. An update
+// Recurrence replaces the whole rule of a series, and nil keeps it. Clear
+// removes the values of the fields it names. An update
 // cannot turn a series into a single event: delete the series and create the
 // event again. A rule the API rejects returns a *ValidationError whose Reason
 // is "recurrence_invalid" or "recurrence_unsupported".
 func (s *eventsService) Update(ctx context.Context, data *EventUpdateData) (*CalendarEvent, error) {
 	if data == nil {
 		return nil, errors.New("mobiscroll: EventUpdateData must not be nil")
+	}
+	if err := data.validateClear(); err != nil {
+		return nil, err
 	}
 	out := &CalendarEvent{}
 	if err := s.api.do(ctx, http.MethodPut, "/event", "", data, out); err != nil {

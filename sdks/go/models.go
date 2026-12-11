@@ -2,6 +2,7 @@ package mobiscroll
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -347,6 +348,9 @@ type EventConferenceData struct {
 // Recurrence replaces the whole rule of a series, and nil keeps the rule; an
 // update cannot turn a series into a single event. A returned EventRecurrence can be sent back as
 // Recurrence with its Rule method.
+//
+// A field left empty is left out of the request and the API keeps its value. To
+// remove a value, name the field in Clear.
 type EventUpdateData struct {
 	Provider         Provider        `json:"provider"`
 	CalendarID       string          `json:"calendarId"`
@@ -370,6 +374,94 @@ type EventUpdateData struct {
 	// ConferenceData holds conference options, e.g. AutoGenerate to create a
 	// provider meeting link.
 	ConferenceData *EventConferenceData `json:"conferenceData,omitempty"`
+
+	// Clear names the fields the update removes. Each is sent as null, which
+	// removes the value of the field (the other fields are left out, and the API
+	// keeps them). A field that is also set is still removed. Use the ClearTitle
+	// to ClearConference constants; any other name makes Events.Update return an
+	// error before anything is sent. It is never part of the JSON itself.
+	Clear []EventField `json:"-"`
+}
+
+// EventField names a field of an event that an update can remove, in
+// EventUpdateData.Clear.
+type EventField string
+
+// The fields EventUpdateData.Clear accepts. Sent as null, the API removes the
+// value of title, description, location, attendees and custom, sets
+// availability back to "busy", privacy to the calendar provider's default and
+// status to "confirmed", and removes the conference link on Google, Apple and
+// CalDAV (Microsoft keeps its online meeting).
+const (
+	ClearTitle        EventField = "title"
+	ClearDescription  EventField = "description"
+	ClearLocation     EventField = "location"
+	ClearAttendees    EventField = "attendees"
+	ClearCustom       EventField = "custom"
+	ClearAvailability EventField = "availability"
+	ClearPrivacy      EventField = "privacy"
+	ClearStatus       EventField = "status"
+	ClearConference   EventField = "conference"
+)
+
+// validateClear returns an error for a name in Clear that is not one of the
+// constants above.
+func (d EventUpdateData) validateClear() error {
+	for _, f := range d.Clear {
+		switch f {
+		case ClearTitle, ClearDescription, ClearLocation, ClearAttendees, ClearCustom,
+			ClearAvailability, ClearPrivacy, ClearStatus, ClearConference:
+		default:
+			return fmt.Errorf("mobiscroll: EventUpdateData.Clear: %q is not a field that an update can remove", string(f))
+		}
+	}
+	return nil
+}
+
+// MarshalJSON writes the update as the API receives it. Without Clear the
+// output is the struct's own JSON, byte for byte as in 1.7.x; with Clear each
+// named field is written as null after the others.
+func (d EventUpdateData) MarshalJSON() ([]byte, error) {
+	if err := d.validateClear(); err != nil {
+		return nil, err
+	}
+	type plain EventUpdateData // no methods, so no recursion
+	cleared := d
+	for _, f := range d.Clear {
+		switch f {
+		case ClearTitle:
+			cleared.Title = ""
+		case ClearDescription:
+			cleared.Description = ""
+		case ClearLocation:
+			cleared.Location = ""
+		case ClearAttendees:
+			cleared.Attendees = nil
+		case ClearCustom:
+			cleared.Custom = nil
+		case ClearAvailability:
+			cleared.Availability = ""
+		case ClearPrivacy:
+			cleared.Privacy = ""
+		case ClearStatus:
+			cleared.Status = ""
+		case ClearConference:
+			cleared.Conference = ""
+		}
+	}
+	body, err := json.Marshal(plain(cleared))
+	if err != nil || len(d.Clear) == 0 {
+		return body, err
+	}
+	seen := map[EventField]bool{}
+	for _, f := range d.Clear {
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		body = append(body[:len(body)-1], fmt.Sprintf(`,%q:null}`, string(f))...)
+	}
+	return body, nil
 }
 
 // EventDeleteParams is the input to Events.Delete.

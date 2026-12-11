@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,5 +142,76 @@ func TestCalendarEvent_ToleratesUnknownRecurrenceFields(t *testing.T) {
 	}
 	if ev.ID != "m" {
 		t.Errorf("unexpected event: %+v", ev)
+	}
+}
+
+// IMP-13: Clear sends null for the named fields and nothing else changes.
+
+func TestEventUpdateData_ClearSendsNullForTheNamedFields(t *testing.T) {
+	data := &mobiscroll.EventUpdateData{
+		Provider: mobiscroll.ProviderCalDav, CalendarID: "c", EventID: "e",
+		Clear: []mobiscroll.EventField{
+			mobiscroll.ClearTitle, mobiscroll.ClearDescription, mobiscroll.ClearLocation, mobiscroll.ClearAttendees,
+			mobiscroll.ClearCustom, mobiscroll.ClearAvailability, mobiscroll.ClearPrivacy, mobiscroll.ClearStatus,
+			mobiscroll.ClearConference,
+		},
+	}
+	c, srv := newWriteTestClient(t, `{"id":"e","provider":"caldav","calendarId":"c","title":"x"}`)
+	if _, err := c.Events().Update(context.Background(), data); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	const want = `{"provider":"caldav","calendarId":"c","eventId":"e","title":null,"description":null,"location":null,"attendees":null,"custom":null,"availability":null,"privacy":null,"status":null,"conference":null}`
+	if got := string(srv.Requests()[0].Body); got != want {
+		t.Errorf("body:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestEventUpdateData_ClearKeepsTheOtherFieldsAndWinsOverASetValue(t *testing.T) {
+	data := &mobiscroll.EventUpdateData{
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "c", EventID: "e",
+		Title: "kept", Description: "set and cleared", Custom: map[string]any{"k": "v"},
+		Clear: []mobiscroll.EventField{mobiscroll.ClearDescription, mobiscroll.ClearCustom, mobiscroll.ClearDescription},
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	const want = `{"provider":"google","calendarId":"c","eventId":"e","title":"kept","description":null,"custom":null}`
+	if string(b) != want {
+		t.Errorf("got %s\nwant %s", b, want)
+	}
+	if data.Description != "set and cleared" || data.Custom == nil {
+		t.Error("marshalling changed the caller's struct")
+	}
+}
+
+func TestEventUpdateData_ClearEmptyLeavesTheV17JSON(t *testing.T) {
+	for name, clear := range map[string][]mobiscroll.EventField{"nil": nil, "empty": {}} {
+		data := legacyUpdateData()
+		data.Clear = clear
+		b, err := json.Marshal(data)
+		if err != nil {
+			t.Fatalf("%s: marshal: %v", name, err)
+		}
+		if string(b) != goldenUpdateFull {
+			t.Errorf("%s: JSON changed:\n got %s\nwant %s", name, b, goldenUpdateFull)
+		}
+	}
+}
+
+func TestEvents_UpdateRefusesAnUnknownClearNameBeforeSending(t *testing.T) {
+	c, srv := newWriteTestClient(t, `{"id":"e"}`)
+	_, err := c.Events().Update(context.Background(), &mobiscroll.EventUpdateData{
+		Provider: mobiscroll.ProviderGoogle, CalendarID: "c", EventID: "e",
+		Clear: []mobiscroll.EventField{mobiscroll.ClearTitle, "start"},
+	})
+	if err == nil || !strings.Contains(err.Error(), `"start"`) {
+		t.Fatalf("want an error naming start, got %v", err)
+	}
+	if n := len(srv.Requests()); n != 0 {
+		t.Errorf("a request was sent (%d)", n)
+	}
+	if _, err := json.Marshal(&mobiscroll.EventUpdateData{Clear: []mobiscroll.EventField{"nope"}}); err == nil {
+		t.Error("json.Marshal accepted an unknown Clear name")
 	}
 }
