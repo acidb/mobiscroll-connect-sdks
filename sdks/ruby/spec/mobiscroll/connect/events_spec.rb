@@ -351,6 +351,25 @@ RSpec.describe Mobiscroll::Connect::Resources::Events do
       expect(updated.recurrence).to be_nil
     end
 
+    it 'sends nil fields as JSON null on update and leaves omitted keywords out' do
+      sent = stub_write(:put)
+
+      client.events.update(
+        **update_base,
+        title: nil, description: nil, location: nil, attendees: nil, custom: nil,
+        availability: nil, privacy: nil, status: nil, conference: nil
+      )
+
+      body = JSON.parse(sent.last)
+      %w[title description location custom availability privacy status conference].each do |key|
+        expect(body).to have_key(key)
+        expect(body[key]).to be_nil
+      end
+      expect(body['attendees']).to eq([])
+      expect(body).not_to have_key('start')
+      expect(body).not_to have_key('recurrence')
+    end
+
     it 'does not send recurrence on update when the keyword is absent' do
       sent = stub_write(:put)
 

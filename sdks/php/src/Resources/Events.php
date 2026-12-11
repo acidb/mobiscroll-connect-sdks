@@ -237,6 +237,11 @@ class Events
      *     A recurrence returned by the API can be sent back (its `exceptions` and `lossy` are ignored)
      *   - plus any create field: allDay, attendees (email strings), custom, conference, conferenceData,
      *     availability, privacy, status
+     *
+     * A key that is left out keeps its value. A key set to `null` is sent as JSON `null` and removes the value of
+     * `title`, `description`, `location`, `attendees`, `custom` and `conference`, and resets `availability`,
+     * `privacy` and `status` to the provider's default (Outlook keeps an online meeting, see the API reference).
+     * `start`, `end` and `allDay` set to `null` count as left out.
      * @return CalendarEvent
      */
     public function update(array $event): CalendarEvent

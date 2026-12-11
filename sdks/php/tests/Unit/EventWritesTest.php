@@ -226,6 +226,34 @@ class EventWritesTest extends BaseTestCase
         $this->assertNull($event->recurrence);
     }
 
+    public function testUpdateWithNullFieldsSendsJsonNullAndKeepsOmittedKeysOut(): void
+    {
+        $mockHandler = $this->mockHttpClient([new Response(200, [], (string)json_encode(self::EVENT))]);
+
+        $this->client->events()->update([
+            'provider' => 'caldav',
+            'calendarId' => 'c',
+            'eventId' => 'e',
+            'title' => null,
+            'description' => null,
+            'location' => null,
+            'attendees' => null,
+            'custom' => null,
+            'availability' => null,
+            'privacy' => null,
+            'status' => null,
+            'conference' => null,
+        ]);
+
+        $body = $this->lastRequestBody($mockHandler);
+        foreach (['title', 'description', 'location', 'attendees', 'custom', 'availability', 'privacy', 'status', 'conference'] as $key) {
+            $this->assertArrayHasKey($key, $body, $key);
+            $this->assertNull($body[$key], $key);
+        }
+        $this->assertArrayNotHasKey('start', $body);
+        $this->assertArrayNotHasKey('recurrence', $body);
+    }
+
     public function testUpdateWithoutRecurrenceDoesNotSendIt(): void
     {
         $mockHandler = $this->mockHttpClient([new Response(200, [], (string)json_encode(self::EVENT))]);

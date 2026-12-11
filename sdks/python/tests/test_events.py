@@ -363,6 +363,25 @@ def test_list_returns_the_recurrence_of_a_series_master_with_exceptions_and_loss
 
 
 @respx.mock
+def test_update_with_none_fields_sends_json_null_and_omitted_keys_stay_out(client):
+    route = respx.put(EVENTS_URL).mock(
+        return_value=httpx.Response(200, json={k: v for k, v in MASTER.items() if k != "recurrence"})
+    )
+
+    client.events.update({
+        "provider": "caldav", "calendar_id": "c", "event_id": "e",
+        "title": None, "description": None, "location": None, "attendees": None, "custom": None,
+        "availability": None, "privacy": None, "status": None, "conference": None,
+    })
+
+    body = _request_json(route)
+    for key in ("title", "description", "location", "attendees", "custom",
+                "availability", "privacy", "status", "conference"):
+        assert key in body and body[key] is None, key
+    assert "start" not in body and "recurrence" not in body
+
+
+@respx.mock
 def test_update_with_recurrence_none_sends_json_null(client):
     route = respx.put(EVENTS_URL).mock(
         return_value=httpx.Response(200, json={k: v for k, v in MASTER.items() if k != "recurrence"})

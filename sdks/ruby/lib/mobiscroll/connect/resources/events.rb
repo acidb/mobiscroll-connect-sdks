@@ -108,6 +108,12 @@ module Mobiscroll
 
         # Updates an event.
         #
+        # A keyword that is left out keeps its value. A keyword passed as `nil` is sent as JSON `null`
+        # and removes the value of `title`, `description`, `location`, `attendees`, `custom` and
+        # `conference`, and resets `availability`, `privacy` and `status` to the provider's default
+        # (Outlook keeps an online meeting, see the API reference). `start`, `end` and `all_day` passed
+        # as `nil` count as left out.
+        #
         # `recurrence` replaces the whole rule of a series; a changed rule keeps the exceptions that
         # still fall on it. Leave the keyword out, or pass `recurrence: nil`, to keep the rule; an
         # update cannot turn a series into a single event (delete the series and create the event

@@ -131,6 +131,12 @@ class Events:
         """Update an event. Required keys: ``provider``, ``calendar_id``,
         ``event_id``.
 
+        A key that is left out keeps its value. A key set to ``None`` is sent as JSON ``null`` and
+        removes the value of ``title``, ``description``, ``location``, ``attendees``, ``custom`` and
+        ``conference``, and resets ``availability``, ``privacy`` and ``status`` to the provider's
+        default (Outlook keeps an online meeting, see the API reference). ``start``, ``end`` and
+        ``all_day`` set to ``None`` count as left out.
+
         ``recurrence`` replaces the whole rule of a series; a changed rule keeps the
         exceptions that still fall on it. Leave the key out, or set it to ``None``, to keep
         the rule; an update cannot turn a series into a single event (delete the series and

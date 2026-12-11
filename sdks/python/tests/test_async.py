@@ -283,3 +283,20 @@ async def test_async_update_with_recurrence_none_sends_json_null_and_absent_is_n
     assert json.loads(route.calls.last.request.read())["recurrence"] == {
         "frequency": "WEEKLY", "byDay": ["MO"], "weekStart": "SU",
     }
+
+
+@respx.mock
+async def test_async_update_with_none_fields_sends_json_null(async_client):
+    route = respx.put("https://connect.mobiscroll.com/api/event").mock(
+        return_value=httpx.Response(200, json={
+            "provider": "caldav", "id": "e", "calendarId": "c", "title": "x",
+            "start": "2027-03-09T10:00:00Z", "end": "2027-03-09T11:00:00Z",
+        })
+    )
+    await async_client.events.update({
+        "provider": "caldav", "calendar_id": "c", "event_id": "e",
+        "title": None, "attendees": None, "conference": None,
+    })
+    body = json.loads(route.calls.last.request.read())
+    assert body == {"provider": "caldav", "calendarId": "c", "eventId": "e",
+                    "title": None, "attendees": None, "conference": None}
