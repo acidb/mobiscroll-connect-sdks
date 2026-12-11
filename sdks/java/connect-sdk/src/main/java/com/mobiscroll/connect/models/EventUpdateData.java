@@ -1,10 +1,17 @@
 package com.mobiscroll.connect.models;
 
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.mobiscroll.connect.Provider;
@@ -19,6 +26,9 @@ import com.mobiscroll.connect.Provider;
  * <p>{@code recurrence} replaces the whole rule of a series, and leaving it unset keeps the rule. An update
  * cannot turn a series into a single event: delete the series and create the event again. A returned
  * {@link EventRecurrence} can be sent back as {@code recurrence} with its {@link EventRecurrence#toRule()}.
+ *
+ * <p>A field left unset is left out of the request and the API keeps its value. To remove a value, name the
+ * field with {@link Builder#clear(EventField...)}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public final class EventUpdateData {
@@ -43,6 +53,7 @@ public final class EventUpdateData {
     /** Conference meeting URL. */
     private final String conference;
     private final EventConferenceData conferenceData;
+    private final Set<EventField> clear;
 
     private EventUpdateData(Builder b) {
         this.provider = Objects.requireNonNull(b.provider, "provider");
@@ -50,19 +61,21 @@ public final class EventUpdateData {
         this.eventId = Objects.requireNonNull(b.eventId, "eventId");
         this.recurringEventId = b.recurringEventId;
         this.updateMode = b.updateMode;
-        this.title = b.title;
-        this.description = b.description;
-        this.location = b.location;
+        this.clear = b.clear.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(EnumSet.copyOf(b.clear));
+        // A field named in clear() is removed even when it was also set: it is written once, as null.
+        this.title = b.clear.contains(EventField.TITLE) ? null : b.title;
+        this.description = b.clear.contains(EventField.DESCRIPTION) ? null : b.description;
+        this.location = b.clear.contains(EventField.LOCATION) ? null : b.location;
         this.start = b.start;
         this.end = b.end;
         this.allDay = b.allDay;
-        this.attendees = b.attendees;
+        this.attendees = b.clear.contains(EventField.ATTENDEES) ? null : b.attendees;
         this.recurrence = b.recurrence;
-        this.custom = b.custom;
-        this.availability = b.availability;
-        this.privacy = b.privacy;
-        this.status = b.status;
-        this.conference = b.conference;
+        this.custom = b.clear.contains(EventField.CUSTOM) ? null : b.custom;
+        this.availability = b.clear.contains(EventField.AVAILABILITY) ? null : b.availability;
+        this.privacy = b.clear.contains(EventField.PRIVACY) ? null : b.privacy;
+        this.status = b.clear.contains(EventField.STATUS) ? null : b.status;
+        this.conference = b.clear.contains(EventField.CONFERENCE) ? null : b.conference;
         this.conferenceData = b.conferenceData;
     }
 
@@ -91,6 +104,19 @@ public final class EventUpdateData {
     /** Conference options, e.g. {@code autoGenerate(true)} to create a provider meeting link. */
     @JsonProperty("conferenceData") public EventConferenceData getConferenceData() { return conferenceData; }
 
+    /** The fields this update removes, named in {@link Builder#clear(EventField...)}. */
+    @JsonIgnore
+    public Set<EventField> getClear() { return clear; }
+
+    /** The removed fields as the request body carries them: each one as {@code null}, after the other properties. */
+    @JsonAnyGetter
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    Map<String, Object> clearedAsNull() {
+        Map<String, Object> nulls = new LinkedHashMap<>();
+        for (EventField field : clear) nulls.put(field.wireName(), null);
+        return nulls;
+    }
+
     public static Builder builder() { return new Builder(); }
 
     public static final class Builder {
@@ -113,6 +139,7 @@ public final class EventUpdateData {
         private String status;
         private String conference;
         private EventConferenceData conferenceData;
+        private final Set<EventField> clear = EnumSet.noneOf(EventField.class);
 
         public Builder provider(Provider v)           { this.provider = v; return this; }
         public Builder calendarId(String v)           { this.calendarId = v; return this; }
@@ -133,6 +160,15 @@ public final class EventUpdateData {
         public Builder status(String v)               { this.status = v; return this; }
         public Builder conference(String v) { this.conference = v; return this; }
         public Builder conferenceData(EventConferenceData v) { this.conferenceData = v; return this; }
+
+        /**
+         * Names fields whose values the update removes. Each is sent as {@code null}, and a field that is also set is
+         * still removed. Calling it again adds to the fields already named.
+         */
+        public Builder clear(EventField... fields) {
+            this.clear.addAll(Arrays.asList(Objects.requireNonNull(fields, "fields")));
+            return this;
+        }
 
         public EventUpdateData build() { return new EventUpdateData(this); }
     }
