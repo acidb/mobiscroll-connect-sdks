@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - <!-- Events --> [`ValidationException`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#error-handling) has `Reason`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
 - <!-- Events --> [`Events.UpdateAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#events-update) accepts `Clear` in `EventUpdateData`, which removes the values of the fields it lists.
 
+### Fixed
+
+- <!-- Events --> We fixed [`Events.UpdateAsync()`](https://mobiscroll.com/docs/connect/integration/dotnet-sdk#events-update) overwriting the title with an empty one and the start and end with `0001-01-01` when the update did not set `Title`, `Start` and `End`. The event now keeps them.
+
 ## [1.7.0] — 2026-11-24
 
 ### Added

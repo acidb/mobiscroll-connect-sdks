@@ -38,8 +38,10 @@ public class RecurrenceCompatTests
         await client.Events.UpdateAsync(RecurrenceCompatCases.UpdateWithRule());
 
         Assert.Equal(RecurrenceCompatGolden.Json["updateFull/sdk"], handler.Requests[0].Body);
-        Assert.Equal(RecurrenceCompatGolden.Json["updateMin/sdk"], handler.Requests[1].Body);
-        Assert.Equal(RecurrenceCompatGolden.Json["updateWithRule/sdk"], handler.Requests[2].Body);
+        // BUG-62 (1.8.0): an update that leaves Title, Start and End at their defaults no longer sends an empty title
+        // and the year 1; the rest of the 1.7.x body is unchanged.
+        Assert.Equal("""{"eventId":"e","provider":"google","calendarId":"c"}""", handler.Requests[1].Body);
+        Assert.Equal("""{"eventId":"e","provider":"google","calendarId":"c","recurrence":{"frequency":"WEEKLY","byDay":["MO"]}}""", handler.Requests[2].Body);
     }
 
     [Fact]

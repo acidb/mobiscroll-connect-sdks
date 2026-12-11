@@ -87,6 +87,12 @@ public sealed class Events
     /// returned event is the new series, with a new ID.
     /// </para>
     /// <para>
+    /// A field that is left unset keeps its value. <see cref="EventCreateData.Title"/>, <see cref="EventCreateData.Start"/>
+    /// and <see cref="EventCreateData.End"/> are not nullable, so they are left out of the request while they are empty
+    /// or <c>default</c>, and the event keeps them (SDK 1.8.0; 1.7.x sent an empty title and the year 1). To remove a
+    /// value, add the field to <see cref="EventUpdateData.Clear"/>.
+    /// </para>
+    /// <para>
     /// <see cref="EventCreateData.Recurrence"/> replaces the whole rule of a series, and <c>null</c> keeps the rule. An
     /// update cannot turn a series into a single event: delete the series and create the event again. A rule the API
     /// rejects throws a
@@ -101,21 +107,31 @@ public sealed class Events
         {
             throw new ArgumentNullException(nameof(data));
         }
-        // Without Clear the object is sent as it is. With it, each removed field is written as null in the same body.
-        object body = data;
-        if (data.Clear.Count > 0)
+        // Title, Start and End are not nullable on the model (EventUpdateData inherits them from EventCreateData), so an
+        // update that does not set them would send an empty title and the year 1 and overwrite the event. They are left
+        // out of the body while they hold their defaults; Clear writes each removed field as null in the same body.
+        var node = JsonSerializer.SerializeToNode(data, ApiClient.JsonOptions)!.AsObject();
+        if (string.IsNullOrEmpty(data.Title))
         {
-            var node = JsonSerializer.SerializeToNode(data, ApiClient.JsonOptions)!.AsObject();
-            foreach (var field in data.Clear)
-            {
-                if (!Enum.IsDefined(typeof(EventField), field))
-                {
-                    throw new ArgumentException($"{field} is not a field that an update can remove.", nameof(data));
-                }
-                node[JsonNamingPolicy.CamelCase.ConvertName(field.ToString())] = null;
-            }
-            body = node;
+            node.Remove("title");
         }
+        if (data.Start == default)
+        {
+            node.Remove("start");
+        }
+        if (data.End == default)
+        {
+            node.Remove("end");
+        }
+        foreach (var field in data.Clear)
+        {
+            if (!Enum.IsDefined(typeof(EventField), field))
+            {
+                throw new ArgumentException($"{field} is not a field that an update can remove.", nameof(data));
+            }
+            node[JsonNamingPolicy.CamelCase.ConvertName(field.ToString())] = null;
+        }
+        object body = node;
         var result = await _client.PutJsonAsync<CalendarEvent>("/event", body, ct).ConfigureAwait(false);
         return result ?? throw new InvalidOperationException("Event update returned no body");
     }
