@@ -101,7 +101,22 @@ public sealed class Events
         {
             throw new ArgumentNullException(nameof(data));
         }
-        var result = await _client.PutJsonAsync<CalendarEvent>("/event", data, ct).ConfigureAwait(false);
+        // Without Clear the object is sent as it is. With it, each removed field is written as null in the same body.
+        object body = data;
+        if (data.Clear.Count > 0)
+        {
+            var node = JsonSerializer.SerializeToNode(data, ApiClient.JsonOptions)!.AsObject();
+            foreach (var field in data.Clear)
+            {
+                if (!Enum.IsDefined(typeof(EventField), field))
+                {
+                    throw new ArgumentException($"{field} is not a field that an update can remove.", nameof(data));
+                }
+                node[JsonNamingPolicy.CamelCase.ConvertName(field.ToString())] = null;
+            }
+            body = node;
+        }
+        var result = await _client.PutJsonAsync<CalendarEvent>("/event", body, ct).ConfigureAwait(false);
         return result ?? throw new InvalidOperationException("Event update returned no body");
     }
 
