@@ -322,6 +322,64 @@ describe('Events Resource', () => {
     });
   });
 
+  describe('update with null (IMP-13)', () => {
+    it('accepts null for every removable field and sends it as it is', async () => {
+      mockApiClient.put.mockResolvedValue({ data: {}, status: 200, headers: {} });
+      const data: UpdateEventData = {
+        provider: ProviderEnum.CalDav,
+        calendarId: 'cal1',
+        eventId: 'event-id',
+        title: null,
+        description: null,
+        location: null,
+        attendees: null,
+        custom: null,
+        availability: null,
+        privacy: null,
+        status: null,
+        conference: null,
+      };
+
+      await events.update(data);
+
+      const sent = mockApiClient.put.mock.calls[0][1];
+      expect(JSON.parse(JSON.stringify(sent))).toEqual({
+        provider: 'caldav',
+        calendarId: 'cal1',
+        eventId: 'event-id',
+        title: null,
+        description: null,
+        location: null,
+        attendees: null,
+        custom: null,
+        availability: null,
+        privacy: null,
+        status: null,
+        conference: null,
+      });
+    });
+
+    it('still accepts values, and leaves a field out of the body when it is omitted', async () => {
+      mockApiClient.put.mockResolvedValue({ data: {}, status: 200, headers: {} });
+      await events.update({ provider: ProviderEnum.Google, calendarId: 'cal1', eventId: 'e', title: 'T', attendees: ['a@x.com'] });
+      expect(JSON.parse(JSON.stringify(mockApiClient.put.mock.calls[0][1]))).toEqual({
+        provider: 'google',
+        calendarId: 'cal1',
+        eventId: 'e',
+        title: 'T',
+        attendees: ['a@x.com'],
+      });
+    });
+
+    it('does not accept null for the fields that cannot be removed', () => {
+      // @ts-expect-error start cannot be removed
+      const noStart: UpdateEventData = { calendarId: 'c', eventId: 'e', start: null };
+      // @ts-expect-error allDay cannot be removed
+      const noAllDay: UpdateEventData = { calendarId: 'c', eventId: 'e', allDay: null };
+      expect([noStart, noAllDay]).toHaveLength(2);
+    });
+  });
+
   describe('recurrence', () => {
     const master: CalendarEvent = {
       id: 'series1',

@@ -380,7 +380,27 @@ export interface EventCreateData {
   status?: CalendarEventStatus;
 }
 
-export interface EventUpdateData extends Omit<Partial<EventCreateData>, 'recurrence'> {
+/** The fields of an event that `null` removes in an update. */
+type EventUpdateRemovable =
+  | 'title'
+  | 'description'
+  | 'location'
+  | 'attendees'
+  | 'custom'
+  | 'availability'
+  | 'privacy'
+  | 'status'
+  | 'conference';
+
+/**
+ * The body of {@link EventsResource.update}. A field left out keeps its value. `null` removes it: `title`,
+ * `description`, `location`, `attendees` and `custom` are emptied, `availability` goes back to `'busy'`, `privacy` to
+ * the calendar provider's default and `status` to `'confirmed'`, and `conference` removes the conference link on
+ * Google, Apple and CalDAV (Microsoft keeps its online meeting). `start`, `end` and `allDay` cannot be removed.
+ */
+export interface EventUpdateData
+  extends Omit<Partial<EventCreateData>, 'recurrence' | EventUpdateRemovable>,
+    Partial<{ [K in EventUpdateRemovable]: EventCreateData[K] | null }> {
   eventId: string;
   recurringEventId?: string;
   /**
