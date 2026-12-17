@@ -566,6 +566,19 @@ class WebhookVerificationTest extends TestCase
         $this->assertNull($event->conference);
     }
 
+    public function testSeriesMasterInADeliveryHasRecurrenceAndADeletedOneHasNone(): void
+    {
+        $master = $this->verifyEvent(self::eventBody([
+            'recurrence' => ['frequency' => 'WEEKLY', 'byDay' => ['MO'], 'exceptions' => ['20260929T090000Z'], 'lossy' => false],
+        ]));
+        $deleted = $this->verifyEvent(['provider' => 'google', 'id' => 'series_1', 'changeType' => 'deleted']);
+
+        $this->assertInstanceOf(\Mobiscroll\Connect\EventRecurrence::class, $master->recurrence);
+        $this->assertSame('WEEKLY', $master->recurrence->frequency);
+        $this->assertSame(['20260929T090000Z'], $master->recurrence->exceptions);
+        $this->assertNull($deleted->recurrence);
+    }
+
     public function testWebhookEventIsACalendarEvent(): void
     {
         $event = WebhookEvent::fromArray(['id' => 'e1', 'provider' => 'google', 'calendarId' => 'c', 'conference' => 'https://y']);

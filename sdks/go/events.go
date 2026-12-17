@@ -61,6 +61,11 @@ func (s *eventsService) List(ctx context.Context, params *EventListParams) (*Eve
 }
 
 // Create creates a new event and returns the server-assigned representation.
+// Set Recurrence to create a recurring series; the returned event is its
+// master, with Recurrence set (an *EventRecurrence). A rule that breaks RFC
+// 5545, or that the calendar provider cannot store exactly, returns a
+// *ValidationError whose Reason is "recurrence_invalid" or
+// "recurrence_unsupported".
 func (s *eventsService) Create(ctx context.Context, data *EventCreateData) (*CalendarEvent, error) {
 	if data == nil {
 		return nil, errors.New("mobiscroll: EventCreateData must not be nil")
@@ -74,9 +79,22 @@ func (s *eventsService) Create(ctx context.Context, data *EventCreateData) (*Cal
 
 // Update updates an existing event. EventID is required; non-zero fields are
 // applied as patches.
+//
+// For an occurrence of a recurring series, set RecurringEventID and
+// UpdateMode. UpdateMode "following" splits the series at the occurrence, and
+// the returned event is the new series, with a new ID.
+//
+// Recurrence replaces the whole rule of a series, and nil keeps it. Clear
+// removes the values of the fields it names. An update
+// cannot turn a series into a single event: delete the series and create the
+// event again. A rule the API rejects returns a *ValidationError whose Reason
+// is "recurrence_invalid" or "recurrence_unsupported".
 func (s *eventsService) Update(ctx context.Context, data *EventUpdateData) (*CalendarEvent, error) {
 	if data == nil {
 		return nil, errors.New("mobiscroll: EventUpdateData must not be nil")
+	}
+	if err := data.validateClear(); err != nil {
+		return nil, err
 	}
 	out := &CalendarEvent{}
 	if err := s.api.do(ctx, http.MethodPut, "/event", "", data, out); err != nil {

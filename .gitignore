@@ -19,3 +19,7 @@ Thumbs.db
 !**/.env.example
 
 .claude
+# Build output of the live check programs in scripts/ (dotnet, java)
+scripts/**/obj/
+scripts/**/bin/
+scripts/**/*.class

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-17
+
+### Added
+
+- <!-- Events --> [`Events().Create()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-create) and [`Events().Update()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-update) accept `WeekStart` and `BySetPos` in `Recurrence`.
+- <!-- Events --> Series masters returned by [`Events().List()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-list), `Events().Create()`, `Events().Update()` and [`Webhooks().VerifyWebhook()`](https://mobiscroll.com/docs/connect/integration/go-sdk#webhooks-verify-webhook) have `Recurrence`: the rule of the series, the occurrences that were deleted or changed, and whether the rule could be described in full.
+- <!-- Events --> [`ValidationError`](https://mobiscroll.com/docs/connect/integration/go-sdk#error-handling) has `Reason`, the error code of the API, which tells an invalid recurrence rule from one the calendar provider cannot store.
+- <!-- Events --> [`Events().Update()`](https://mobiscroll.com/docs/connect/integration/go-sdk#events-update) accepts `Clear` in `EventUpdateData`, which removes the values of the fields it lists.
+
 ## [1.7.0] — 2026-11-24
 
 ### Added

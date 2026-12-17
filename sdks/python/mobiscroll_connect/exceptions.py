@@ -74,7 +74,12 @@ class NotFoundError(MobiscrollConnectError):
 
 
 class ValidationError(MobiscrollConnectError):
-    """Raised on 400/422 responses. ``details`` carries field-level errors."""
+    """Raised on 400/422 responses. ``details`` carries field-level errors.
+
+    ``reason`` is the API's error code, when the response has one: ``"recurrence_invalid"``
+    (the recurrence rule breaks RFC 5545) or ``"recurrence_unsupported"`` (the calendar
+    provider cannot store the rule). ``code`` stays ``"VALIDATION_ERROR"``.
+    """
 
     code = "VALIDATION_ERROR"
 
@@ -82,9 +87,11 @@ class ValidationError(MobiscrollConnectError):
         self,
         message: str = "Validation failed",
         details: Mapping[str, Any] | None = None,
+        reason: str | None = None,
     ) -> None:
         super().__init__(message)
         self.details: Mapping[str, Any] = details or {}
+        self.reason: str | None = reason
 
 
 class RateLimitError(MobiscrollConnectError):

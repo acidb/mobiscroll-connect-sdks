@@ -30,6 +30,8 @@ public sealed class WebhookDelivery
 /// <see cref="CalendarEvent.Original"/> (and, in deliveries sent before Connect 1.6.1, without
 /// <see cref="CalendarEvent.CalendarId"/>); rely only on <see cref="CalendarEvent.Id"/>,
 /// <see cref="CalendarEvent.Provider"/>, <see cref="CalendarEvent.CalendarId"/> and <see cref="ChangeType"/> for a deleted event.
+/// A series master has <see cref="CalendarEvent.Recurrence"/>, as in <see cref="Resources.Events.ListAsync"/>; a deleted
+/// master has none (<c>null</c>).
 /// </summary>
 public sealed class WebhookEvent : CalendarEvent
 {

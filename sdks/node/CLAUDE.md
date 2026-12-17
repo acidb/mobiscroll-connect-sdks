@@ -64,7 +64,7 @@ All errors extend `MobiscrollConnectError` (which extends `Error`). Defined in `
 | --------------------- | ---------------------- | --------------------- |
 | `AuthenticationError` | `AUTHENTICATION_ERROR` | —                     |
 | `NotFoundError`       | `NOT_FOUND_ERROR`      | —                     |
-| `ValidationError`     | `VALIDATION_ERROR`     | `details?: unknown`   |
+| `ValidationError`     | `VALIDATION_ERROR`     | `details?: unknown`, `reason?: string` (the API's `code`, e.g. `recurrence_invalid`) |
 | `RateLimitError`      | `RATE_LIMIT_ERROR`     | `retryAfter?: number` |
 | `ServerError`         | `SERVER_ERROR`         | `status: number`      |
 | `NetworkError`        | `NETWORK_ERROR`        | —                     |
@@ -114,7 +114,7 @@ npm run prerelease        # bash pre-release.sh (version bump + build)
 - Interfaces for request/response shapes; `type` aliases for unions and mapped types.
 - Error classes use `this.name = 'ClassName'` assignment in constructor so `instanceof` works across module boundaries.
 - `ProviderEnum` for the four provider string values — prefer the enum over raw strings in implementation code.
-- `EventCreateData`, `EventUpdateData` (`extends Partial<EventCreateData>`), `EventDeleteData` are the canonical input types; `EventResponse` (`= CalendarEvent`) is the canonical output type.
+- `EventCreateData`, `EventUpdateData` (`Partial<EventCreateData>` without `recurrence`, and `null` allowed on `title`, `description`, `location`, `attendees`, `custom`, `availability`, `privacy`, `status` and `conference`, which removes the value; types only, the body is sent as given, 1.8.0 IMP-13), `EventDeleteData` are the canonical input types; `EventResponse` (`= CalendarEvent`) is the canonical output type.
 
 ---
 

@@ -149,7 +149,7 @@ result.events.each { |e| puts e.title }
 # result.next_page_token for pagination
 ```
 
-`event_ids` returns only the given events, as event ids per provider and calendar id (at most 40), and cannot be combined with `calendar_ids`. With `single_events: false` each id returns the event itself, in the order of the ids, without a time window; with `single_events: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read. `include_cancelled: true`, with `single_events: true`, also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`.
+`event_ids` returns only the given events, as event ids per provider and calendar id (at most 40), and cannot be combined with `calendar_ids`. With `single_events: false` each id returns the event itself, in the order of the ids, without a time window; with `single_events: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on; it is nil when absent (an older server). `include_cancelled: true`, with `single_events: true`, also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`.
 
 ```ruby
 result = client.events.list(
@@ -189,6 +189,35 @@ client.events.update(
 )
 ```
 
+### Recurring events
+
+Set `recurrence` to create a series: a `RecurrenceRule`, or a Hash with the API's field names (`byDay`, `bySetPos`) or their snake_case forms (`by_day`, `by_set_pos`), with String or Symbol keys; when a Hash has both forms of a field, the API's name wins, and your Hash is not modified. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `week_start` and `by_set_pos` are available, and `by_day` takes an ordinal in a monthly or yearly rule (`2TU`, `-1FR`).
+
+```ruby
+series = client.events.create(
+  provider:    'google',
+  calendar_id: 'primary',
+  title:       'Review',
+  start:       '2027-03-09T10:00:00Z',
+  end:         '2027-03-09T11:00:00Z',
+  # last weekday of the month
+  recurrence:  { frequency: 'MONTHLY', by_day: %w[MO TU WE TH FR], by_set_pos: [-1] }
+)
+
+# the same rule as a RecurrenceRule
+rule = Mobiscroll::Connect::RecurrenceRule.new(
+  frequency: 'MONTHLY', by_day: %w[MO TU WE TH FR], by_set_pos: [-1], week_start: 'MO'
+)
+
+puts series.recurrence.exceptions.inspect # [] until an occurrence is deleted or changed
+```
+
+A series master (from `events.list(single_events: false)`, `event_ids` with `single_events: false`, `create`, `update` and webhook deliveries) has `recurrence`, an `EventRecurrence` with the rule's fields in snake_case and two read-only fields: `exceptions`, the original start of every deleted or changed occurrence (Strings such as `'20270427T080000Z'`, not parsed, `[]` when none), and `lossy`, `true` when the rule has a part no field describes. `frequency` is `nil` for a rule repeating more often than daily. Occurrences have no `recurrence` (it is `nil`); their `recurring_event_id` names the series.
+
+On `events.update`, `recurrence` replaces the whole rule, and leaving the keyword out or passing `nil` keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. A returned `EventRecurrence` can be sent back as it is. `update_mode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, raises `ValidationError` with `reason` set to `'recurrence_invalid'` or `'recurrence_unsupported'`.
+
 ### Delete an event
 
 ```ruby
@@ -215,7 +244,7 @@ puts result.channel_id
 puts result.server_webhook_url
 ```
 
-`single_events: false` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `result.single_events` is the mode the channel was created with.
+`single_events: false` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `result.single_events` is the mode the channel was created with.
 
 ```ruby
 result = client.webhooks.subscribe_webhook(
@@ -254,7 +283,7 @@ post '/webhooks/mobiscroll' do
 end
 ```
 
-Each event's `conference` is exactly what the delivery carried, not the join-URL string `events.list` returns: a Hash with the keys `url`, `provider`, `meetingProvider` and `data` (as sent, camelCase), or nil when absent. `conference_data` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list` returns, passed through unchanged.
+Each event's `conference` is exactly what the delivery carried, not the join-URL string `events.list` returns: a Hash with the keys `url`, `provider`, `meetingProvider` and `data` (as sent, camelCase), or nil when absent. `conference_data` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list` returns, passed through unchanged. A series master in a delivery has `recurrence`, as in `events.list`; a deleted master has none (`nil`).
 
 `headers` can be a Hash with any key casing, a Rack env (`HTTP_WEBHOOK_ID` keys), or Rails' `request.headers` (pass `request.raw_post` as the body in Rails).
 
@@ -286,6 +315,7 @@ rescue Mobiscroll::Connect::RateLimitError => e
   puts "Rate limited — retry after #{e.retry_after}s"
 rescue Mobiscroll::Connect::ValidationError => e
   puts "Bad request: #{e.message}, details: #{e.details}"
+  puts e.reason # the API's error code when it sends one, e.g. 'recurrence_invalid', else nil
 rescue Mobiscroll::Connect::NotFoundError
   puts 'Resource not found'
 rescue Mobiscroll::Connect::ServerError => e
@@ -300,12 +330,14 @@ end
 | Error class | HTTP status | Extra attributes |
 |---|---|---|
 | `AuthenticationError` | 401, 403 | — |
-| `ValidationError` | 400, 422 | `details` |
+| `ValidationError` | 400, 422 | `details`, `reason` |
 | `NotFoundError` | 404 | — |
 | `RateLimitError` | 429 | `retry_after` (seconds) |
 | `ServerError` | 5xx | `status_code` |
 | `NetworkError` | transport | `cause` |
 | `WebhookVerificationError` | — (from `verify_webhook`) | `reason` |
+
+`ValidationError#reason` is the API's error code when it sends one, such as `recurrence_invalid`; `code` stays `'VALIDATION_ERROR'`.
 
 ## Minimal demo app
 

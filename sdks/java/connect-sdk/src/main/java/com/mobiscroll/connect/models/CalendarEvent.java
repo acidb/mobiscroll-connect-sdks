@@ -8,6 +8,7 @@ import java.util.Map;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mobiscroll.connect.Provider;
@@ -41,7 +42,36 @@ public class CalendarEvent {
     private final Map<String, Object> conferenceData;
     /** ISO 8601 timestamp of the last modification. */
     private final String lastModified;
+    private final EventRecurrence recurrence;
     private final Map<String, Object> additional = new HashMap<>();
+
+    /** The 1.7.x constructor, kept as it was: {@link #getRecurrence()} is {@code null}. */
+    public CalendarEvent(
+            String id,
+            Provider provider,
+            String calendarId,
+            String recurringEventId,
+            String title,
+            String location,
+            OffsetDateTime start,
+            OffsetDateTime end,
+            Boolean allDay,
+            String color,
+            List<Attendee> attendees,
+            Map<String, Object> custom,
+            String conference,
+            String availability,
+            String privacy,
+            String status,
+            String link,
+            JsonNode original,
+            String description,
+            Map<String, Object> conferenceData,
+            String lastModified) {
+        this(id, provider, calendarId, recurringEventId, title, location, start, end, allDay, color, attendees,
+                custom, conference, availability, privacy, status, link, original, description, conferenceData,
+                lastModified, null);
+    }
 
     @JsonCreator
     public CalendarEvent(
@@ -65,7 +95,8 @@ public class CalendarEvent {
             @JsonProperty("original") JsonNode original,
             @JsonProperty("description") String description,
             @JsonProperty("conferenceData") Map<String, Object> conferenceData,
-            @JsonProperty("lastModified") String lastModified) {
+            @JsonProperty("lastModified") String lastModified,
+            @JsonProperty("recurrence") EventRecurrence recurrence) {
         this.id = id;
         this.provider = provider;
         this.calendarId = calendarId;
@@ -87,6 +118,7 @@ public class CalendarEvent {
         this.description = description;
         this.conferenceData = conferenceData;
         this.lastModified = lastModified;
+        this.recurrence = recurrence;
     }
 
     public String getId() { return id; }
@@ -114,6 +146,16 @@ public class CalendarEvent {
     public Map<String, Object> getConferenceData() { return conferenceData; }
     /** ISO 8601 timestamp of the last modification, e.g. {@code 2026-03-10T13:36:08.000Z}. */
     public String getLastModified() { return lastModified; }
+
+    /**
+     * The rule of a recurring series, set on a series master: in a list with {@code singleEvents(false)} (also
+     * with {@code eventIds}), in what {@code events().create} and {@code events().update} return, and in a webhook
+     * delivery (a deleted master has none). {@code null} on an occurrence and on a single event;
+     * {@link #getRecurringEventId()} names the series of an occurrence. With {@code updateMode("following")} on an
+     * occurrence, {@code events().update} returns the new series, which has a new ID. Available from version 1.8.0.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public EventRecurrence getRecurrence() { return recurrence; }
 
     @JsonAnyGetter
     public Map<String, Object> getAdditional() { return additional; }

@@ -16,6 +16,11 @@ class CalendarEvent
      * @param array<string, mixed>|null $custom
      * @param array<string, mixed>|null $conferenceData provider-specific conference metadata; keys vary per provider
      * @param string|null $lastModified ISO 8601 timestamp of the last modification
+     * @param EventRecurrence|null $recurrence set on a series master: its rule, with `exceptions` and `lossy`; `null` on
+     *   occurrences and single events. `recurringEventId` is set on an occurrence: the ID of its series. Masters come
+     *   from lists with `singleEvents` `false`, `eventIds` lookups with `singleEvents` `false`, `create()`, `update()`
+     *   and webhook deliveries. With `updateMode` `'following'` on an occurrence, `update()` returns the new series,
+     *   which has a new ID
      */
     public function __construct(
         public readonly string $provider,
@@ -39,6 +44,7 @@ class CalendarEvent
         public readonly ?string $description = null,
         public readonly ?array $conferenceData = null,
         public readonly ?string $lastModified = null,
+        public readonly ?EventRecurrence $recurrence = null,
     ) {
     }
 
@@ -69,6 +75,7 @@ class CalendarEvent
             $data['description'] ?? null,
             $data['conferenceData'] ?? null,
             $data['lastModified'] ?? null,
+            is_array($data['recurrence'] ?? null) ? EventRecurrence::fromArray($data['recurrence']) : null,
         );
     }
 }

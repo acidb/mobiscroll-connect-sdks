@@ -50,7 +50,12 @@ def map_response_error(response: httpx.Response) -> MobiscrollConnectError:
         return NotFoundError(message)
     if status in (400, 422):
         details = data.get("details") if isinstance(data, Mapping) else None
-        return ValidationError(message, details if isinstance(details, Mapping) else None)
+        reason = data.get("code")
+        return ValidationError(
+            message,
+            details if isinstance(details, Mapping) else None,
+            reason if isinstance(reason, str) else None,
+        )
     if status == 429:
         retry_after_raw = response.headers.get("retry-after")
         retry_after: int | None = None

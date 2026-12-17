@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Mobiscroll\Connect\Resources;
 
-use Mobiscroll\Connect\{ApiClient, CalendarEvent};
+use Mobiscroll\Connect\{ApiClient, CalendarEvent, EventRecurrence};
 
 class Events
 {
@@ -23,6 +23,29 @@ class Events
         return $date instanceof \DateTime
             ? $date->format('Y-m-d\TH:i:s\Z')
             : (string)$date;
+    }
+
+    /**
+     * Format DateTime fields to ISO 8601 strings and serialize a returned EventRecurrence. A `recurrence` of
+     * `null` that is present stays in the body and is sent as JSON `null`, as in 1.7.x (the API keeps the rule, as
+     * for an absent key); an absent key is not sent.
+     *
+     * @param array<string, mixed> $event
+     * @return array<string, mixed>
+     */
+    private function prepareEventBody(array $event): array
+    {
+        if (isset($event['start'])) {
+            $event['start'] = $this->formatDate($event['start']);
+        }
+        if (isset($event['end'])) {
+            $event['end'] = $this->formatDate($event['end']);
+        }
+        if (($event['recurrence'] ?? null) instanceof EventRecurrence) {
+            $event['recurrence'] = $event['recurrence']->toArray();
+        }
+
+        return $event;
     }
 
     /**
@@ -142,9 +165,9 @@ class Events
      *     A `nextPageToken` from such a request is only valid with the same `eventIds`, `singleEvents`,
      *     `includeCancelled`, `start` and `end`
      * @return array<string, mixed> The decoded response: `events`, `pageSize`, `nextPageToken` when more events
-     *   follow, and `info` when set. `info` maps a provider name to a message, present when a provider could not
-     *   be read and, with `eventIds`, when no connected account can read a calendar (that calendar's ids are
-     *   then left out of `events`)
+     *   follow, and `info` (every response from Connect 1.8.0 on). `info` maps each provider queried for the page
+     *   to a message: whether it returned events, or its error. With `eventIds`, a calendar no connected account
+     *   can read is its provider's error (that calendar's ids are then left out of `events`)
      */
     public function list(?array $params = null): array
     {
@@ -169,7 +192,12 @@ class Events
      *   - location?: string
      *   - allDay?: bool
      *   - attendees?: string[] Attendee email addresses
-     *   - recurrence?: array{frequency: string, interval?: int, count?: int, until?: string, byDay?: string[], byMonthDay?: int[], byMonth?: int[]}
+     *   - recurrence?: array{frequency: string, interval?: int, count?: int, until?: string, byDay?: string[], byMonthDay?: int[], byMonth?: int[], bySetPos?: int[], weekStart?: string}|EventRecurrence
+     *     Creates a recurring series. Every field means what the same part of an RFC 5545 `RRULE` means, on every
+     *     provider. `byDay` takes ordinals in a monthly or yearly rule (`'2TU'`, `'-1FR'`); `bySetPos` picks positions
+     *     within each period (`[-1]` for the last); `weekStart` is the first day of the week (`'MO'`..`'SU'`, default
+     *     `'MO'`). A rule the provider cannot store exactly is rejected with a `ValidationError` whose reason is
+     *     `recurrence_unsupported`. The returned master has `recurrence`
      *   - custom?: array<string, mixed>
      *   - conference?: string Conference meeting URL
      *   - conferenceData?: array{autoGenerate?: bool, provider?: string} Conference options; `autoGenerate: true`
@@ -181,13 +209,7 @@ class Events
      */
     public function create(array $event): CalendarEvent
     {
-        // Format DateTime fields to ISO 8601 strings
-        if (isset($event['start'])) {
-            $event['start'] = $this->formatDate($event['start']);
-        }
-        if (isset($event['end'])) {
-            $event['end'] = $this->formatDate($event['end']);
-        }
+        $event = $this->prepareEventBody($event);
 
         $response = $this->apiClient->post('/event', $event);
         return $this->extractEventFromResponse($response, 'create');
@@ -206,20 +228,25 @@ class Events
      *   - description?: string
      *   - location?: string
      *   - recurringEventId?: string
-     *   - updateMode?: string 'this'|'following'|'all'
-     *   - plus any create field: allDay, attendees (email strings), recurrence, custom, conference, conferenceData,
+     *   - updateMode?: string 'this'|'following'|'all'. For an occurrence (`eventId`) of the series
+     *     `recurringEventId`: the occurrence, the whole series, or `'following'`, which splits the series: the
+     *     occurrences from this one on become a new series with a new ID, and the returned event is that new series
+     *   - recurrence?: array|EventRecurrence|null As in `create()`; replaces the whole rule of a series (a changed
+     *     rule keeps the exceptions that still fall on it). Leave the key out, or set it to `null`, to keep the
+     *     rule; an update cannot turn a series into a single event (delete the series and create the event again).
+     *     A recurrence returned by the API can be sent back (its `exceptions` and `lossy` are ignored)
+     *   - plus any create field: allDay, attendees (email strings), custom, conference, conferenceData,
      *     availability, privacy, status
+     *
+     * A key that is left out keeps its value. A key set to `null` is sent as JSON `null` and removes the value of
+     * `title`, `description`, `location`, `attendees`, `custom` and `conference`, and resets `availability`,
+     * `privacy` and `status` to the provider's default (Outlook keeps an online meeting, see the API reference).
+     * `start`, `end` and `allDay` set to `null` count as left out.
      * @return CalendarEvent
      */
     public function update(array $event): CalendarEvent
     {
-        // Format DateTime fields to ISO 8601 strings
-        if (isset($event['start'])) {
-            $event['start'] = $this->formatDate($event['start']);
-        }
-        if (isset($event['end'])) {
-            $event['end'] = $this->formatDate($event['end']);
-        }
+        $event = $this->prepareEventBody($event);
 
         $response = $this->apiClient->put('/event', $event);
         return $this->extractEventFromResponse($response, 'update');

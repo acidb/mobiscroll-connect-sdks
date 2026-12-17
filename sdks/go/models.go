@@ -2,6 +2,7 @@ package mobiscroll
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -128,8 +129,21 @@ type Attendee struct {
 	Organizer *bool  `json:"organizer,omitempty"`
 }
 
-// RecurrenceRule is an iCal-style recurrence rule. Frequency is one of
-// "DAILY", "WEEKLY", "MONTHLY", "YEARLY".
+// RecurrenceRule is a recurrence rule to write, as the Recurrence of
+// EventCreateData and EventUpdateData. Every field means what the same part of
+// an RFC 5545 RRULE means, on every provider; a rule a provider cannot store
+// exactly is rejected with a *ValidationError whose Reason is
+// "recurrence_unsupported".
+//
+// Frequency is required: "DAILY", "WEEKLY", "MONTHLY" or "YEARLY". Count (the
+// number of occurrences) and Until (the last possible date-time,
+// "YYYYMMDDTHHMMSSZ" in UTC, or a date, "YYYYMMDD") cannot be combined. ByDay
+// holds weekday codes ("MO" ... "SU"); in a "MONTHLY" or "YEARLY" rule a code
+// can carry an ordinal, for example "2TU" or "-1FR". BySetPos picks
+// occurrences from the set the other By fields select in each period, for
+// example []int{-1} for the last one. WeekStart is the first day of the week
+// ("MO" ... "SU"); empty is "MO". BySetPos and WeekStart are available from
+// version 1.8.0.
 type RecurrenceRule struct {
 	Frequency  string   `json:"frequency"`
 	Interval   *int     `json:"interval,omitempty"`
@@ -138,6 +152,65 @@ type RecurrenceRule struct {
 	ByDay      []string `json:"byDay,omitempty"`
 	ByMonthDay []int    `json:"byMonthDay,omitempty"`
 	ByMonth    []int    `json:"byMonth,omitempty"`
+	BySetPos   []int    `json:"bySetPos,omitempty"`
+	WeekStart  string   `json:"weekStart,omitempty"`
+}
+
+// EventRecurrence is the rule of a recurring series as the API returns it, in
+// CalendarEvent.Recurrence of a series master. Occurrences and single events
+// have none (nil); an occurrence's RecurringEventID names its series.
+//
+// Frequency is empty for a rule that repeats more often than daily (made
+// outside Connect); Lossy is then true. Exceptions holds the original start of
+// every deleted or changed occurrence of the whole series, "YYYYMMDDTHHMMSSZ"
+// in UTC (UTC midnight for an all-day series), ascending, kept as the strings
+// the API sends and not parsed; it is empty when there are none. Lossy is true
+// when the provider's rule has a part no field describes (the full rule is in
+// the event's Original), or when Exceptions may be incomplete because the
+// series could not be read. Updating with a Rule() whose Lossy is true is
+// rejected with a *ValidationError.
+//
+// Available from version 1.8.0. Fields the API adds later are ignored.
+type EventRecurrence struct {
+	Frequency  string   `json:"frequency,omitempty"`
+	Interval   *int     `json:"interval,omitempty"`
+	Count      *int     `json:"count,omitempty"`
+	Until      string   `json:"until,omitempty"`
+	ByDay      []string `json:"byDay,omitempty"`
+	ByMonthDay []int    `json:"byMonthDay,omitempty"`
+	ByMonth    []int    `json:"byMonth,omitempty"`
+	BySetPos   []int    `json:"bySetPos,omitempty"`
+	WeekStart  string   `json:"weekStart,omitempty"`
+	Exceptions []string `json:"exceptions,omitempty"`
+	Lossy      bool     `json:"lossy,omitempty"`
+}
+
+// Rule returns the rule part of r (without Exceptions and Lossy) as a
+// *RecurrenceRule, so a returned recurrence can be sent back as the Recurrence
+// of EventUpdateData: the same rule leaves the series and its exceptions
+// untouched. The result shares no memory with r. It returns nil when r is nil.
+func (r *EventRecurrence) Rule() *RecurrenceRule {
+	if r == nil {
+		return nil
+	}
+	rule := &RecurrenceRule{
+		Frequency: r.Frequency,
+		Until:     r.Until,
+		WeekStart: r.WeekStart,
+	}
+	if r.Interval != nil {
+		v := *r.Interval
+		rule.Interval = &v
+	}
+	if r.Count != nil {
+		v := *r.Count
+		rule.Count = &v
+	}
+	rule.ByDay = append([]string(nil), r.ByDay...)
+	rule.ByMonthDay = append([]int(nil), r.ByMonthDay...)
+	rule.ByMonth = append([]int(nil), r.ByMonth...)
+	rule.BySetPos = append([]int(nil), r.BySetPos...)
+	return rule
 }
 
 // CalendarEvent is an event returned by the API. The field set mirrors the
@@ -168,6 +241,14 @@ type CalendarEvent struct {
 	Link         string                     `json:"link,omitempty"`
 	Original     json.RawMessage            `json:"original,omitempty"`
 	Additional   map[string]json.RawMessage `json:"-"`
+	// Recurrence is the rule of a recurring series, set on a series master: in
+	// a list with SingleEvents false (also with EventIDs), in what Events.Create
+	// and Events.Update return, and in a webhook delivery (a deleted master has
+	// none). Nil on an occurrence and on a single event; RecurringEventID names
+	// the series of an occurrence. With UpdateMode "following" on an occurrence,
+	// Events.Update returns the new series, which has a new ID. Available from
+	// version 1.8.0.
+	Recurrence *EventRecurrence `json:"recurrence,omitempty"`
 }
 
 // EventListParams is the input to Events.List. All fields are optional.
@@ -214,13 +295,16 @@ type EventsListResponse struct {
 	Events        []CalendarEvent `json:"events"`
 	PageSize      *int            `json:"pageSize,omitempty"`
 	NextPageToken string          `json:"nextPageToken,omitempty"`
-	// Info holds messages keyed by provider, present when a provider could not
-	// be read and, with EventIDs, when no connected account can read a calendar
-	// (that calendar's IDs are then left out of Events). Nil when absent.
+	// Info holds one message per provider queried for the page, keyed by
+	// provider: whether it returned events, or its error. With EventIDs, a
+	// calendar no connected account can read is its provider's error (that
+	// calendar's IDs are then left out of Events). Connect sends it in every
+	// response from 1.8.0 on; nil when absent (an older server).
 	Info map[Provider]string `json:"info,omitempty"`
 }
 
-// EventCreateData is the body for Events.Create.
+// EventCreateData is the body for Events.Create. Recurrence creates a recurring
+// series; the returned event is its master, with Recurrence set.
 type EventCreateData struct {
 	Provider     Provider        `json:"provider"`
 	CalendarID   string          `json:"calendarId"`
@@ -256,6 +340,17 @@ type EventConferenceData struct {
 
 // EventUpdateData is the body for Events.Update. EventID is required; all
 // other fields are optional patches.
+//
+// For an occurrence of a recurring series, set RecurringEventID and
+// UpdateMode. UpdateMode "following" splits the series at the occurrence, and
+// the returned event is the new series, with a new ID.
+//
+// Recurrence replaces the whole rule of a series, and nil keeps the rule; an
+// update cannot turn a series into a single event. A returned EventRecurrence can be sent back as
+// Recurrence with its Rule method.
+//
+// A field left empty is left out of the request and the API keeps its value. To
+// remove a value, name the field in Clear.
 type EventUpdateData struct {
 	Provider         Provider        `json:"provider"`
 	CalendarID       string          `json:"calendarId"`
@@ -279,6 +374,94 @@ type EventUpdateData struct {
 	// ConferenceData holds conference options, e.g. AutoGenerate to create a
 	// provider meeting link.
 	ConferenceData *EventConferenceData `json:"conferenceData,omitempty"`
+
+	// Clear names the fields the update removes. Each is sent as null, which
+	// removes the value of the field (the other fields are left out, and the API
+	// keeps them). A field that is also set is still removed. Use the ClearTitle
+	// to ClearConference constants; any other name makes Events.Update return an
+	// error before anything is sent. It is never part of the JSON itself.
+	Clear []EventField `json:"-"`
+}
+
+// EventField names a field of an event that an update can remove, in
+// EventUpdateData.Clear.
+type EventField string
+
+// The fields EventUpdateData.Clear accepts. Sent as null, the API removes the
+// value of title, description, location, attendees and custom, sets
+// availability back to "busy", privacy to the calendar provider's default and
+// status to "confirmed", and removes the conference link on Google, Apple and
+// CalDAV (Microsoft keeps its online meeting).
+const (
+	ClearTitle        EventField = "title"
+	ClearDescription  EventField = "description"
+	ClearLocation     EventField = "location"
+	ClearAttendees    EventField = "attendees"
+	ClearCustom       EventField = "custom"
+	ClearAvailability EventField = "availability"
+	ClearPrivacy      EventField = "privacy"
+	ClearStatus       EventField = "status"
+	ClearConference   EventField = "conference"
+)
+
+// validateClear returns an error for a name in Clear that is not one of the
+// constants above.
+func (d EventUpdateData) validateClear() error {
+	for _, f := range d.Clear {
+		switch f {
+		case ClearTitle, ClearDescription, ClearLocation, ClearAttendees, ClearCustom,
+			ClearAvailability, ClearPrivacy, ClearStatus, ClearConference:
+		default:
+			return fmt.Errorf("mobiscroll: EventUpdateData.Clear: %q is not a field that an update can remove", string(f))
+		}
+	}
+	return nil
+}
+
+// MarshalJSON writes the update as the API receives it. Without Clear the
+// output is the struct's own JSON, byte for byte as in 1.7.x; with Clear each
+// named field is written as null after the others.
+func (d EventUpdateData) MarshalJSON() ([]byte, error) {
+	if err := d.validateClear(); err != nil {
+		return nil, err
+	}
+	type plain EventUpdateData // no methods, so no recursion
+	cleared := d
+	for _, f := range d.Clear {
+		switch f {
+		case ClearTitle:
+			cleared.Title = ""
+		case ClearDescription:
+			cleared.Description = ""
+		case ClearLocation:
+			cleared.Location = ""
+		case ClearAttendees:
+			cleared.Attendees = nil
+		case ClearCustom:
+			cleared.Custom = nil
+		case ClearAvailability:
+			cleared.Availability = ""
+		case ClearPrivacy:
+			cleared.Privacy = ""
+		case ClearStatus:
+			cleared.Status = ""
+		case ClearConference:
+			cleared.Conference = ""
+		}
+	}
+	body, err := json.Marshal(plain(cleared))
+	if err != nil || len(d.Clear) == 0 {
+		return body, err
+	}
+	seen := map[EventField]bool{}
+	for _, f := range d.Clear {
+		if seen[f] {
+			continue
+		}
+		seen[f] = true
+		body = append(body[:len(body)-1], fmt.Sprintf(`,%q:null}`, string(f))...)
+	}
+	return body, nil
 }
 
 // EventDeleteParams is the input to Events.Delete.
@@ -300,13 +483,14 @@ type SubscribeWebhookParams struct {
 	// Expiration is a provider-specific timestamp (ms epoch).
 	Expiration *int64 `json:"expiration,omitempty"`
 	// SingleEvents is the channel's webhook mode, named like the
-	// EventListParams field. false is series mode: for a Google calendar, a
-	// changed recurring series is delivered as its master event instead of
-	// every occurrence. true delivers every occurrence. Outlook, iCloud and
-	// CalDAV deliver the series master in both modes. When nil (omitted from
-	// the body), the channel keeps the mode of the subscription it replaces,
-	// otherwise the application's setting (set on the dashboard) applies. A
-	// non-boolean value is rejected with a *ValidationError.
+	// EventListParams field. false is series mode: a changed recurring series
+	// is delivered as its master event, followed by its edited occurrences,
+	// instead of every occurrence. true delivers every occurrence on a Google
+	// calendar; Outlook, iCloud and CalDAV deliver the series master only.
+	// When nil (omitted from the body), the channel keeps the mode of the
+	// subscription it replaces, otherwise the application's setting (set on
+	// the dashboard) applies. A non-boolean value is rejected with a
+	// *ValidationError.
 	SingleEvents *bool `json:"singleEvents,omitempty"`
 }
 
@@ -364,7 +548,8 @@ type WebhookDelivery struct {
 // CalendarEvent. Deleted Microsoft, Apple and CalDAV events arrive as
 // placeholders without Original (and, in deliveries sent before Connect 1.6.1,
 // without CalendarID); rely only on ID, Provider, CalendarID and ChangeType for
-// a deleted event.
+// a deleted event. A series master has Recurrence, as in a list with
+// SingleEvents false; a deleted master has none.
 type WebhookEvent struct {
 	CalendarEvent
 	// ChangeType is "created", "updated" or "deleted".

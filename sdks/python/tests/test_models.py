@@ -7,9 +7,11 @@ from mobiscroll_connect.models import (
     CalendarEvent,
     ConnectionStatusResponse,
     DisconnectResponse,
+    EventRecurrence,
     EventsListResponse,
     SubscribeWebhookResponse,
     TokenResponse,
+    WebhookDelivery,
 )
 
 
@@ -94,6 +96,50 @@ class TestCalendarEvent:
         assert e.description is None
         assert e.conference_data is None
         assert e.last_modified is None
+
+
+RECURRENCE_WIRE = {
+    "frequency": "MONTHLY", "interval": 2, "byDay": ["2TU"], "bySetPos": [1], "weekStart": "SU",
+    "exceptions": ["20270427T080000Z"], "lossy": False,
+}
+
+
+class TestEventRecurrence:
+    def test_from_dict_keeps_exceptions_as_strings(self):
+        r = EventRecurrence.from_dict(RECURRENCE_WIRE)
+        assert r.frequency == "MONTHLY"
+        assert r.interval == 2
+        assert r.by_day == ["2TU"]
+        assert r.by_set_pos == [1]
+        assert r.week_start == "SU"
+        assert r.exceptions == ["20270427T080000Z"]
+        assert r.lossy is False
+
+    def test_frequency_is_optional_and_unknown_fields_are_tolerated(self):
+        r = EventRecurrence.from_dict({"interval": 1, "lossy": True, "somethingNew": 1})
+        assert r.frequency is None
+        assert r.exceptions == []
+        assert r.lossy is True
+
+    def test_to_dict_round_trips_the_wire_format(self):
+        assert EventRecurrence.from_dict(RECURRENCE_WIRE).to_dict() == RECURRENCE_WIRE
+
+    def test_event_without_recurrence_has_none(self):
+        e = CalendarEvent.from_dict({"provider": "google", "id": "1", "calendarId": "primary"})
+        assert e.recurrence is None
+
+    def test_webhook_master_has_recurrence_and_deleted_master_none(self):
+        delivery = WebhookDelivery.from_dict({
+            "provider": "microsoft", "userId": "u", "calendarId": "cal1",
+            "events": [
+                {"id": "s1", "title": "Standup", "changeType": "updated", "recurrence": RECURRENCE_WIRE},
+                {"id": "s2", "changeType": "deleted"},
+            ],
+        })
+        master, deleted = delivery.events
+        assert master.recurrence is not None
+        assert master.recurrence.exceptions == ["20270427T080000Z"]
+        assert deleted.recurrence is None
 
 
 class TestEventsListResponse:

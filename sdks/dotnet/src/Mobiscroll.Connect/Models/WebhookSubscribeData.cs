@@ -14,9 +14,9 @@ public sealed class WebhookSubscribeData
 
     /// <summary>
     /// The channel's webhook mode, named like <see cref="EventListParams.SingleEvents"/>. <c>false</c> is series
-    /// mode: for a Google calendar, a changed recurring series is delivered as its master event instead of
-    /// every occurrence. <c>true</c> delivers every occurrence. Outlook, iCloud and CalDAV deliver the series
-    /// master in both modes. When <c>null</c> it is omitted from the body: the channel keeps the mode of the
+    /// mode: a changed recurring series is delivered as its master event, followed by its edited occurrences,
+    /// instead of every occurrence. <c>true</c> delivers every occurrence on a Google calendar; Outlook, iCloud
+    /// and CalDAV deliver the series master only. When <c>null</c> it is omitted from the body: the channel keeps the mode of the
     /// subscription it replaces, otherwise the application's setting (set on the dashboard) applies. An explicit
     /// <c>false</c> is sent.
     /// </summary>

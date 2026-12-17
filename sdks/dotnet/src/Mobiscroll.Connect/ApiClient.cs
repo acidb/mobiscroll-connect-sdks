@@ -446,7 +446,7 @@ public sealed class ApiClient : IDisposable
                 => new CalendarPermissionException(message, blockedAccounts),
             401 or 403 => new AuthenticationException(message),
             404 => new NotFoundException(message),
-            400 or 422 => new ValidationException(message, details),
+            400 or 422 => new ValidationException(message, details, codeField),
             429 => new RateLimitException(message, ParseRetryAfter(response)),
             500 or 502 or 503 or 504 => new ServerException(message, status),
             _ => new MobiscrollConnectException(message, codeField ?? "MOBISCROLL_ERROR"),

@@ -17,7 +17,10 @@
     .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
     .field { margin-bottom:8px; }
     .field label { display:block; margin-bottom:4px; color:var(--muted); font-size:12px; }
-    .field input { width:100%; border:1px solid var(--border); border-radius:8px; background:#0b1220; color:var(--text); padding:8px 10px; }
+    .field input, .field textarea, .field select { width:100%; border:1px solid var(--border); border-radius:8px; background:#0b1220; color:var(--text); padding:8px 10px; font:inherit; }
+    .field textarea { min-height:64px; resize:vertical; }
+    .field .help { color:var(--muted); font-size:11px; margin-top:4px; }
+    #recurrenceContent[hidden] { display:none; }
     .checkbox { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; margin:8px 0; }
     .btn { border:1px solid var(--border); border-radius:10px; padding:10px 12px; color:var(--text); background:#111827; cursor:pointer; margin-right:8px; margin-bottom:8px; }
     pre { margin:0; background:#020617; border:1px solid #1e293b; border-radius:10px; padding:12px; overflow:auto; min-height:260px; font-size:12px; line-height:1.4; white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -38,43 +41,48 @@
       <div class="row2">
         <div class="field">
           <label for="editProvider">Provider</label>
-          <input id="editProvider" type="text" value="google" />
+          <input id="editProvider" type="text" value="{{ provider }}" />
         </div>
         <div class="field">
           <label for="editCalendarId">Calendar ID</label>
-          <input id="editCalendarId" type="text" placeholder="calendar-id" />
+          <input id="editCalendarId" type="text" value="{{ calendar_id }}" placeholder="calendar-id" />
         </div>
       </div>
       <div class="row2">
         <div class="field">
           <label for="editEventId">Event ID (for update/delete)</label>
-          <input id="editEventId" type="text" placeholder="event-id" />
+          <input id="editEventId" type="text" value="{{ event_id }}" placeholder="event-id" />
         </div>
         <div class="field">
           <label for="editRecurringEventId">Recurring Event ID (optional)</label>
-          <input id="editRecurringEventId" type="text" placeholder="recurring-event-id" />
+          <input id="editRecurringEventId" type="text" value="{{ recurring_event_id }}" placeholder="recurring-event-id" />
         </div>
       </div>
       <div class="field">
         <label for="editTitle">Title</label>
-        <input id="editTitle" type="text" placeholder="Weekly Team Meeting" />
+        <input id="editTitle" type="text" value="{{ event.title if event else '' }}" placeholder="Weekly Team Meeting" />
       </div>
       <div class="field">
         <label for="editDescription">Description</label>
-        <input id="editDescription" type="text" placeholder="Discuss project updates" />
+        <input id="editDescription" type="text" value="{{ event.description if event else '' }}" placeholder="Discuss project updates" />
       </div>
       <div class="field">
         <label for="editLocation">Location</label>
-        <input id="editLocation" type="text" placeholder="Conference Room A" />
+        <input id="editLocation" type="text" value="{{ event.location if event else '' }}" placeholder="Conference Room A" />
+      </div>
+      <div class="field">
+        <label for="editAttendees">Attendees</label>
+        <textarea id="editAttendees" placeholder="email1@example.com&#10;email2@example.com">{{ event.attendees if event else '' }}</textarea>
+        <div class="help">One email address per line</div>
       </div>
       <div class="row2">
         <div class="field">
           <label for="editStart">Start (ISO)</label>
-          <input id="editStart" type="text" />
+          <input id="editStart" type="text" value="{{ event.start if event else '' }}" />
         </div>
         <div class="field">
           <label for="editEnd">End (ISO)</label>
-          <input id="editEnd" type="text" />
+          <input id="editEnd" type="text" value="{{ event.end if event else '' }}" />
         </div>
       </div>
       <div class="row2">
@@ -88,8 +96,85 @@
         </div>
       </div>
       <div class="checkbox">
-        <input id="editAllDay" type="checkbox" />
+        <input id="editAllDay" type="checkbox"{{ " checked" if event and event.all_day else "" }} />
         <label for="editAllDay">All day event</label>
+      </div>
+      <div class="checkbox">
+        <input id="editRecurrenceEnabled" type="checkbox"{{ " checked" if rec_is_own else "" }} />
+        <label for="editRecurrenceEnabled">{{ "Recurrence" if rec_is_own else ("Recurrence (loaded from the series)" if rec else "Add recurrence") }}</label>
+      </div>
+      {% if rec and not rec_is_own %}
+      <div class="hint">The rule of this occurrence's series. Tick the box to send it, with the update mode "following" (this and following) or "all" (all events in series).</div>
+      {% endif %}
+      {% if rec and rec.lossy %}
+      <div class="hint">This rule has parts Connect cannot describe; sending it back is refused. Change it before saving.</div>
+      {% endif %}
+      <div id="recurrenceContent"{{ "" if rec_is_own else " hidden" }}>
+        <div class="row2">
+          <div class="field">
+            <label for="recFrequency">Frequency</label>
+            <select id="recFrequency">
+            <option value="DAILY"{{ " selected" if rec and rec.frequency == "DAILY" else "" }}>Daily</option>
+            <option value="WEEKLY"{{ " selected" if rec and rec.frequency == "WEEKLY" else "" }}>Weekly</option>
+            <option value="MONTHLY"{{ " selected" if rec and rec.frequency == "MONTHLY" else "" }}>Monthly</option>
+            <option value="YEARLY"{{ " selected" if rec and rec.frequency == "YEARLY" else "" }}>Yearly</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="recInterval">Interval</label>
+            <input id="recInterval" type="number" min="1" value="{{ (rec.interval if rec.interval is not none else '') if rec else 1 }}" />
+            <div class="help">Repeat every N days/weeks/months</div>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="recCount">Count</label>
+            <input id="recCount" type="number" min="1" value="{{ (rec.count if rec.count is not none else '') if rec else 3 }}" />
+            <div class="help">Number of occurrences (ignored when Until is set)</div>
+          </div>
+          <div class="field">
+            <label for="recUntil">Until</label>
+            <input id="recUntil" type="text" value="{{ (rec.until or '') if rec else '' }}" placeholder="20271231T235959Z" />
+            <div class="help">Last possible start: YYYYMMDDTHHMMSSZ (UTC) or YYYYMMDD</div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="recByDay">By Day</label>
+          <input id="recByDay" type="text" value="{{ ((rec.by_day or []) | join(',')) if rec else 'MO,TU,WE,TH,FR,SA,SU' }}" placeholder="MO,TU,WE,TH,FR" />
+          <div class="help">Comma-separated: SU,MO,TU,WE,TH,FR,SA; monthly or yearly can take an ordinal, e.g. 2TU or -1FR</div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="recByMonthDay">By Month Day</label>
+            <input id="recByMonthDay" type="text" value="{{ ((rec.by_month_day or []) | join(',')) if rec else '' }}" placeholder="15" />
+            <div class="help">Comma-separated days of the month, e.g. 1,15 or -1 for the last</div>
+          </div>
+          <div class="field">
+            <label for="recByMonth">By Month</label>
+            <input id="recByMonth" type="text" value="{{ ((rec.by_month or []) | join(',')) if rec else '' }}" placeholder="3" />
+            <div class="help">Comma-separated months, 1-12</div>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="recBySetPos">By Set Position</label>
+            <input id="recBySetPos" type="text" value="{{ ((rec.by_set_pos or []) | join(',')) if rec else '' }}" placeholder="-1" />
+            <div class="help">Comma-separated positions within each period, e.g. -1 for the last</div>
+          </div>
+          <div class="field">
+            <label for="recWeekStart">Week Start</label>
+            <select id="recWeekStart">
+            <option value="">Default (Monday)</option>
+            <option value="MO"{{ " selected" if rec and rec.week_start == "MO" else "" }}>Monday</option>
+            <option value="TU"{{ " selected" if rec and rec.week_start == "TU" else "" }}>Tuesday</option>
+            <option value="WE"{{ " selected" if rec and rec.week_start == "WE" else "" }}>Wednesday</option>
+            <option value="TH"{{ " selected" if rec and rec.week_start == "TH" else "" }}>Thursday</option>
+            <option value="FR"{{ " selected" if rec and rec.week_start == "FR" else "" }}>Friday</option>
+            <option value="SA"{{ " selected" if rec and rec.week_start == "SA" else "" }}>Saturday</option>
+            <option value="SU"{{ " selected" if rec and rec.week_start == "SU" else "" }}>Sunday</option>
+            </select>
+          </div>
+        </div>
       </div>
       <button class="btn" id="btnAuthUrl">Generate Auth URL</button>
       <button class="btn" id="btnSession">Check Session</button>
@@ -111,8 +196,41 @@
     function setDefaultDates() {
       const now = new Date();
       const later = new Date(now.getTime() + 60 * 60 * 1000);
-      document.getElementById('editStart').value = now.toISOString();
-      document.getElementById('editEnd').value = later.toISOString();
+      const startEl = document.getElementById('editStart');
+      const endEl = document.getElementById('editEnd');
+      if (!startEl.value) startEl.value = now.toISOString();
+      if (!endEl.value) endEl.value = later.toISOString();
+    }
+
+    function intList(id) {
+      const raw = document.getElementById(id).value.trim();
+      if (!raw) return [];
+      return raw.split(',').map(function (p) { return parseInt(p.trim(), 10); }).filter(function (n) { return !isNaN(n); });
+    }
+
+    function getRecurrence() {
+      const rec = { frequency: document.getElementById('recFrequency').value };
+      const interval = parseInt(document.getElementById('recInterval').value, 10);
+      if (!isNaN(interval)) rec.interval = interval;
+      // count and until cannot both be set; until wins when given. Neither: the series has no end.
+      const until = document.getElementById('recUntil').value.trim();
+      const count = parseInt(document.getElementById('recCount').value, 10);
+      if (until) {
+        rec.until = until;
+      } else if (!isNaN(count)) {
+        rec.count = count;
+      }
+      const byDay = document.getElementById('recByDay').value.split(',').map(function (d) { return d.trim(); }).filter(Boolean);
+      if (byDay.length) rec.byDay = byDay;
+      const byMonthDay = intList('recByMonthDay');
+      if (byMonthDay.length) rec.byMonthDay = byMonthDay;
+      const byMonth = intList('recByMonth');
+      if (byMonth.length) rec.byMonth = byMonth;
+      const bySetPos = intList('recBySetPos');
+      if (bySetPos.length) rec.bySetPos = bySetPos;
+      const weekStart = document.getElementById('recWeekStart').value;
+      if (weekStart) rec.weekStart = weekStart;
+      return rec;
     }
 
     function getPayload(type) {
@@ -140,6 +258,9 @@
         if (start) payload.start = start;
         if (end) payload.end = end;
         payload.allDay = allDay;
+        const attendees = document.getElementById('editAttendees').value.split('\n').map(function (a) { return a.trim(); }).filter(Boolean);
+        if (attendees.length) payload.attendees = attendees;
+        if (document.getElementById('editRecurrenceEnabled').checked) payload.recurrence = getRecurrence();
       }
       if (type === 'update-event' && updateMode) payload.updateMode = updateMode;
       if (type === 'delete-event' && deleteMode) payload.deleteMode = deleteMode;
@@ -170,6 +291,12 @@
         const data = await res.json();
         output.textContent = JSON.stringify(data, null, 2);
         setStatus(res.ok ? 'Done: ' + action : 'Action failed: ' + action);
+        // "following" splits the series: the returned event is the new series, with a new id.
+        if (res.ok && action === 'update-event' && payload && payload.updateMode === 'following' && data && data.id) {
+          document.getElementById('editEventId').value = data.id;
+          document.getElementById('editRecurringEventId').value = '';
+          setStatus('Done: the series was split; the form now points at the new series ' + data.id);
+        }
       } catch (err) {
         output.textContent = JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }, null, 2);
         setStatus('Request failed');
@@ -181,6 +308,10 @@
     document.getElementById('btnCreateEvent').addEventListener('click', () => runJsonAction('create-event', getPayload('create-event')));
     document.getElementById('btnUpdateEvent').addEventListener('click', () => runJsonAction('update-event', getPayload('update-event')));
     document.getElementById('btnDeleteEvent').addEventListener('click', () => runJsonAction('delete-event', getPayload('delete-event')));
+
+    document.getElementById('editRecurrenceEnabled').addEventListener('change', (e) => {
+      document.getElementById('recurrenceContent').hidden = !e.target.checked;
+    });
 
     setDefaultDates();
   </script>

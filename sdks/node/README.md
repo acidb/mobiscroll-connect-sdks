@@ -97,7 +97,7 @@ const result = await client.events.list({
 console.log(result.events);
 ```
 
-`includeCancelled: true` also returns the deleted occurrences of series that still exist, as events with `status: 'cancelled'` (with `singleEvents: true`, the default). `eventIds` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendarIds`. With `singleEvents: false` each id returns the event itself, in the order of the ids, without a time window; with `singleEvents: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read.
+`includeCancelled: true` also returns the deleted occurrences of series that still exist, as events with `status: 'cancelled'` (with `singleEvents: true`, the default). `eventIds` returns only the given events: at most 40 ids per request, given per provider and calendar id, and not combinable with `calendarIds`. With `singleEvents: false` each id returns the event itself, in the order of the ids, without a time window; with `singleEvents: true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `result.info` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on.
 
 ```ts
 const result = await client.events.list({
@@ -129,6 +129,29 @@ const updated = await client.events.update({
 });
 ```
 
+### Recurring events
+
+Set `recurrence` to create a series. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `weekStart` and `bySetPos` are available, and `byDay` takes an ordinal in a monthly or yearly rule (`2TU`, `-1FR`).
+
+```ts
+const series = await client.events.create({
+	provider: 'google',
+	calendarId: 'primary',
+	title: 'Review',
+	start: '2027-03-09T10:00:00Z',
+	end: '2027-03-09T11:00:00Z',
+	recurrence: { frequency: 'MONTHLY', byDay: ['MO', 'TU', 'WE', 'TH', 'FR'], bySetPos: [-1] }, // last weekday of the month
+});
+
+console.log(series.recurrence?.exceptions); // [] until an occurrence is deleted or changed
+```
+
+A series master (from `events.list({ singleEvents: false })`, `eventIds` with `singleEvents: false`, `create`, `update` and webhook deliveries) has `recurrence` with two read-only fields: `exceptions`, the original start of every deleted or changed occurrence, and `lossy`, `true` when the rule has a part no field describes. Occurrences have no `recurrence`; their `recurringEventId` names the series.
+
+On `events.update()`, `recurrence` replaces the whole rule, and leaving it out keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. `updateMode: 'following'` on an occurrence splits the series and returns the new series, with a new ID.
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws `ValidationError` with `reason` set to `recurrence_invalid` or `recurrence_unsupported`.
+
 ### Delete event
 
 ```ts
@@ -152,7 +175,7 @@ const subscription = await client.webhooks.subscribeWebhook({
 console.log(subscription.channelId);
 ```
 
-`singleEvents: false` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.singleEvents` is the mode the channel was created with.
+`singleEvents: false` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `subscription.singleEvents` is the mode the channel was created with.
 
 ```ts
 const subscription = await client.webhooks.subscribeWebhook({
@@ -198,7 +221,7 @@ app.post('/webhooks/mobiscroll', express.raw({ type: 'application/json' }), asyn
 });
 ```
 
-Each event's `start` and `end` are ISO 8601 strings. `conference` is exactly what the delivery carried: a `WebhookConference` object with `url`, `provider`, `meetingProvider` and `data`, not the join-URL string `events.list()` returns; it is `undefined` when the delivery omits it. `conferenceData` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list()` returns, passed through unchanged.
+Each event's `start` and `end` are ISO 8601 strings. `conference` is exactly what the delivery carried: a `WebhookConference` object with `url`, `provider`, `meetingProvider` and `data`, not the join-URL string `events.list()` returns; it is `undefined` when the delivery omits it. `conferenceData` is the delivery's `conferenceData` (Connect 1.6.1 and later), the same object `events.list()` returns, passed through unchanged. A series master in a delivery has `recurrence`, as in `events.list()`; a deleted master has none.
 
 The public keys are fetched from `https://connect.mobiscroll.com/.well-known/webhook-keys` on the first delivery and cached for the whole process as the endpoint's `Cache-Control` allows. If no signature matches, the keys are fetched again (at most once a minute) before the delivery is rejected, so key rotations need no action on your side.
 
@@ -249,7 +272,7 @@ It resolves to `{ success: true }` for any token, including an unknown or alread
 The SDK exposes typed errors:
 
 - `AuthenticationError`
-- `ValidationError`
+- `ValidationError` (its `reason` is the API's error code when it sends one, such as `recurrence_invalid`)
 - `NotFoundError`
 - `RateLimitError`
 - `ServerError`

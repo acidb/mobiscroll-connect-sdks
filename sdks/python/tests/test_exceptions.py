@@ -63,6 +63,17 @@ class TestErrorMapping:
         assert isinstance(e, ValidationError)
         assert e.details == {"title": ["required"]}
 
+    def test_400_code_becomes_the_reason_and_code_stays(self):
+        e = map_response_error(_resp(400, {"message": "bad rule", "code": "recurrence_unsupported"}))
+        assert isinstance(e, ValidationError)
+        assert e.reason == "recurrence_unsupported"
+        assert e.code == "VALIDATION_ERROR"
+
+    def test_400_without_a_code_has_no_reason(self):
+        e = map_response_error(_resp(400, {"message": "bad"}))
+        assert isinstance(e, ValidationError)
+        assert e.reason is None
+
     def test_422_also_validation(self):
         assert isinstance(map_response_error(_resp(422)), ValidationError)
 
@@ -103,6 +114,10 @@ class TestExceptionHierarchy:
     def test_validation_default_details(self):
         e = ValidationError("bad")
         assert e.details == {}
+
+    def test_validation_reason(self):
+        assert ValidationError("bad", None, "recurrence_invalid").reason == "recurrence_invalid"
+        assert ValidationError("bad").reason is None
 
     def test_rate_limit_default_retry_after(self):
         assert RateLimitError().retry_after is None

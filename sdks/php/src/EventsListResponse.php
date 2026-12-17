@@ -8,9 +8,10 @@ class EventsListResponse
 {
     /**
      * @param CalendarEvent[] $events
-     * @param array<string, string>|null $info Messages keyed by provider name, set when a provider could not be
-     *   read and, with `eventIds`, when no connected account can read a calendar (that calendar's ids are then
-     *   left out of `events`); `null` when the response has none
+     * @param array<string, string>|null $info One message per provider queried for the page, keyed by provider
+     *   name: whether it returned events, or its error. With `eventIds`, a calendar no connected account can read
+     *   is its provider's error (that calendar's ids are then left out of `events`). Connect sends it in every
+     *   response from 1.8.0 on; `null` when absent (an older server)
      */
     public function __construct(
         public readonly array $events,

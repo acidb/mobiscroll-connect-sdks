@@ -365,7 +365,9 @@ public final class ApiClient {
             case 400:
             case 422: {
                 JsonNode details = bodyJson != null ? bodyJson.get("details") : null;
-                return new ValidationException(message, details);
+                JsonNode codeNode = bodyJson != null ? bodyJson.get("code") : null;
+                String reason = codeNode != null && codeNode.isTextual() ? codeNode.asText() : null;
+                return new ValidationException(message, details, reason);
             }
             case 429: {
                 Integer retryAfter = null;

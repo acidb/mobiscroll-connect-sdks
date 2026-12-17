@@ -147,7 +147,7 @@ if (!empty($response['nextPageToken'])) {
 }
 ```
 
-`eventIds` returns only the given events, as event ids per provider and calendar id (at most 40, and it cannot be combined with `calendarIds`). With `singleEvents` set to `false` each id returns the event itself, in the order of the ids, without a time window; with `true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `includeCancelled` (with `singleEvents` `true`) also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`. `$response['info']`, when present, maps a provider name to a message about a provider that could not be read, or about calendars no connected account can read.
+`eventIds` returns only the given events, as event ids per provider and calendar id (at most 40, and it cannot be combined with `calendarIds`). With `singleEvents` set to `false` each id returns the event itself, in the order of the ids, without a time window; with `true` it returns what the list returns for that id between `start` and `end`. Ids that no longer exist are left out. `includeCancelled` (with `singleEvents` `true`) also returns the deleted occurrences of series that still exist, as events with `status` `'cancelled'`. `$response['info']` maps each provider queried for the page to a message: whether it returned events, or its error, which includes a calendar no connected account can read. Connect sends it in every response from 1.8.0 on.
 
 ```php
 $response = $client->events()->list([
@@ -197,6 +197,28 @@ $client->events()->delete([
 
 #### Recurring events
 
+Set `recurrence` to create a series, as an array with the API's field names. Every field means what the same part of an RFC 5545 `RRULE` means, on every provider; `weekStart` and `bySetPos` are available, and `byDay` takes an ordinal in a monthly or yearly rule (`'2TU'`, `'-1FR'`).
+
+```php
+$series = $client->events()->create([
+    'provider' => 'google',
+    'calendarId' => 'primary',
+    'title' => 'Review',
+    'start' => '2027-03-09T10:00:00Z',
+    'end' => '2027-03-09T11:00:00Z',
+    // last weekday of the month
+    'recurrence' => ['frequency' => 'MONTHLY', 'byDay' => ['MO', 'TU', 'WE', 'TH', 'FR'], 'bySetPos' => [-1]],
+]);
+
+print_r($series->recurrence->exceptions); // [] until an occurrence is deleted or changed
+```
+
+A series master has `recurrence`. `create()`, `update()` and webhook deliveries return it as an `EventRecurrence` (`->frequency`, `->interval`, `->count`, `->until`, `->byDay`, `->byMonthDay`, `->byMonth`, `->bySetPos`, `->weekStart`, plus two read-only properties): `exceptions`, the original start of every deleted or changed occurrence (strings such as `'20270427T080000Z'`, not parsed, `[]` when there are none), and `lossy`, `true` when the rule has a part no field describes. `frequency` is `null` for a rule repeating more often than daily. `events()->list()` returns plain arrays, so there (with `singleEvents` `false`, or `eventIds` with `singleEvents` `false`) the master has `$event['recurrence']`, an array with the same keys. Occurrences have no `recurrence` (`null` on the model, no key in the list array); their `recurringEventId` names the series.
+
+On `events()->update()`, `recurrence` replaces the whole rule, and leaving the key out or setting it to `null` keeps the rule. An update cannot turn a series into a single event: delete the series and create the event again. A returned `EventRecurrence` can be sent back as it is. `'updateMode' => 'following'` on an occurrence splits the series and returns the new series, with a new ID.
+
+A rule that breaks RFC 5545, or that the calendar provider cannot store exactly, throws `ValidationError` with `getReason()` returning `'recurrence_invalid'` or `'recurrence_unsupported'`.
+
 ```php
 // Update only this instance of a recurring event
 $client->events()->update([
@@ -240,7 +262,7 @@ $client->webhooks()->unsubscribeWebhook([
 ]);
 ```
 
-`singleEvents` set to `false` creates the channel in series mode: a changed Google series is delivered as its master event instead of every occurrence. `true` delivers every occurrence. Outlook, iCloud and CalDAV deliver the series master in both modes. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `$subscription->singleEvents` is the mode the channel was created with, or `null` when the response does not carry it.
+`singleEvents` set to `false` creates the channel in series mode: a changed recurring series is delivered as its master event, followed by its edited occurrences, instead of every occurrence. `true` delivers every occurrence on a Google calendar; Outlook, iCloud and CalDAV deliver the series master only. When omitted, the channel keeps the mode of the subscription it replaces, otherwise the application's setting applies. `$subscription->singleEvents` is the mode the channel was created with, or `null` when the response does not carry it.
 
 ```php
 $subscription = $client->webhooks()->subscribeWebhook([
@@ -270,7 +292,7 @@ http_response_code(204);
 handleDelivery($delivery); // $delivery->userId, $delivery->calendarId, $delivery->events, ...
 ```
 
-Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `changeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `verifyWebhook()` converts it to the shape `events()->list()` returns: `conference` is the join URL string (`null` when the object has no non-empty `url`) and `conferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `invalid_payload`.
+Each event is a `WebhookEvent`, which is a `CalendarEvent` plus `changeType`. A delivery carries `conference` as an object (`url`, `provider`, `meetingProvider`, `data`); `verifyWebhook()` converts it to the shape `events()->list()` returns: `conference` is the join URL string (`null` when the object has no non-empty `url`) and `conferenceData` is the REST shape (`provider`, `autoGenerate` when boolean, and the keys of `data` at the top level; `null` when empty). Deliveries from Connect 1.6.1 on carry `conferenceData` themselves, with `url` and `original`, and the SDK keeps it; for an earlier delivery the SDK builds it from the `conference` object, without `url` and `original`. A `conference` that is neither a string, an object nor `null` fails with `invalid_payload`. A series master in a delivery has `recurrence`, an `EventRecurrence` as from `events()->create()`; a deleted master has none (`null`).
 
 Headers can be any array with header names in any casing, or a PSR-7 request. In Laravel or Symfony, pass `$request->getContent()` and `$request->headers->all()`.
 
@@ -343,12 +365,14 @@ All SDK methods throw exceptions that extend `MobiscrollConnectException`:
 | Exception | HTTP Status | Extra method |
 |---|---|---|
 | `AuthenticationError` | 401, 403 | — |
-| `ValidationError` | 400, 422 | `getDetails(): array` |
+| `ValidationError` | 400, 422 | `getDetails(): array`, `getReason(): ?string` |
 | `NotFoundError` | 404 | — |
 | `RateLimitError` | 429 | `getRetryAfter(): ?int` |
 | `ServerError` | 5xx | `getStatusCode(): int` |
 | `NetworkError` | — | — |
 | `WebhookVerificationError` | — | `getReason(): string` |
+
+`ValidationError::getReason()` is the API's error code when the response has one, such as `recurrence_invalid`; `getCodeString()` stays `'VALIDATION_ERROR'`.
 
 ```php
 use Mobiscroll\Connect\Exceptions\{
@@ -367,6 +391,7 @@ try {
     // Token expired and refresh failed — re-authorize the user
 } catch (ValidationError $e) {
     $details = $e->getDetails(); // field-level errors
+    $reason = $e->getReason(); // the API's error code when it sends one, e.g. 'recurrence_invalid', otherwise null
 } catch (NotFoundError $e) {
     // Calendar or event not found
 } catch (RateLimitError $e) {
@@ -417,6 +442,7 @@ src/
 ├── TokenResponse.php
 ├── Calendar.php
 ├── CalendarEvent.php
+├── EventRecurrence.php
 ├── EventsListResponse.php
 ├── ConnectionStatusResponse.php
 ├── DisconnectResponse.php

@@ -295,8 +295,16 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 				allDayMark = `<span style="color:#6b7280;font-size:.8rem">all day</span>`
 			}
 			fmt.Fprintf(&sb, `<td>%s</td>`, allDayMark)
-			fmt.Fprintf(&sb, `<td><a href="/event-edit?eventId=%s&amp;calendarId=%s&amp;provider=%s">edit</a></td>`,
-				url.QueryEscape(e.ID), url.QueryEscape(e.CalendarID), url.QueryEscape(prov))
+			// An occurrence also passes its series and its start, so the edit page can find it again.
+			occurrence := ""
+			if e.RecurringEventID != "" {
+				occurrence = "&amp;recurringEventId=" + url.QueryEscape(e.RecurringEventID)
+				if e.Start != nil {
+					occurrence += "&amp;start=" + url.QueryEscape(e.Start.UTC().Format(time.RFC3339))
+				}
+			}
+			fmt.Fprintf(&sb, `<td><a href="/event-edit?eventId=%s&amp;calendarId=%s&amp;provider=%s%s">edit</a></td>`,
+				url.QueryEscape(e.ID), url.QueryEscape(e.CalendarID), url.QueryEscape(prov), occurrence)
 			sb.WriteString(`</tr>`)
 		}
 	}
@@ -333,6 +341,11 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
 	eventID := q.Get("eventId")
 	calendarID := q.Get("calendarId")
 	provider := q.Get("provider")
+	// The series of an occurrence, and the start of the occurrence the events list passed.
+	recurringEventID := q.Get("recurringEventId")
+	occurrenceStart := q.Get("start")
+	st := loadEventForEdit(r.Context(), c, provider, calendarID, eventID, recurringEventID, occurrenceStart)
+	ev, rec := st.event, st.recurrence
 
 	// Initial dropdown options (filtered by provider if supplied — matches .NET)
 	type calOpt struct {
@@ -360,8 +373,27 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	defaultStart := now.Format("2006-01-02T15:04")
-	defaultEnd := now.Add(time.Hour).Format("2006-01-02T15:04")
+	var evStart, evEnd *time.Time
+	if ev != nil {
+		evStart, evEnd = ev.Start, ev.End
+	}
+	startVal := editTime(evStart, now)
+	endVal := editTime(evEnd, now.Add(time.Hour))
+
+	// Defaults for a new event; a loaded event replaces them.
+	title, description, location, attendees := "Weekly Team Meeting", "Discuss project updates and blockers.", "", ""
+	allDay := false
+	if ev != nil {
+		title, description, location, allDay = ev.Title, ev.Description, ev.Location, ev.AllDay
+		emails := make([]string, 0, len(ev.Attendees))
+		for _, a := range ev.Attendees {
+			if a.Email != "" {
+				emails = append(emails, a.Email)
+			}
+		}
+		attendees = strings.Join(emails, "\n")
+	}
+	recurringEventID = st.recurringEventID
 
 	providerOpt := func(value, label string) string {
 		sel := ""
@@ -406,7 +438,7 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
     </div>
     <div class="form-group">
       <label for="recurringEventId">Recurring Event ID</label>
-      <input type="text" id="recurringEventId" name="recurringEventId" placeholder="Only for recurring event instances">
+      <input type="text" id="recurringEventId" name="recurringEventId" value="` + html.EscapeString(recurringEventID) + `" placeholder="Only for recurring event instances">
       <div class="help-text">Only needed when editing a specific instance of a recurring event</div>
     </div>
     <div class="form-group">
@@ -422,19 +454,19 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
     <h3 class="section-title">Event Details</h3>
     <div class="form-group">
       <label for="title">Title *</label>
-      <input type="text" id="title" name="title" value="Weekly Team Meeting" required>
+      <input type="text" id="title" name="title" value="` + html.EscapeString(title) + `" required>
     </div>
     <div class="form-group">
       <label for="description">Description</label>
-      <textarea id="description" name="description">Discuss project updates and blockers.</textarea>
+      <textarea id="description" name="description">` + html.EscapeString(description) + `</textarea>
     </div>
     <div class="form-group">
       <label for="location">Location</label>
-      <input type="text" id="location" name="location" placeholder="Conference Room A">
+      <input type="text" id="location" name="location" value="` + html.EscapeString(location) + `" placeholder="Conference Room A">
     </div>
     <div class="form-group">
       <label for="attendees">Attendees</label>
-      <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com"></textarea>
+      <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com">` + html.EscapeString(attendees) + `</textarea>
       <div class="help-text">One email address per line</div>
     </div>
   </div>
@@ -442,56 +474,22 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
   <div class="form-section">
     <h3 class="section-title">Date &amp; Time</h3>
     <div class="checkbox-group" style="margin-bottom:.9rem">
-      <input type="checkbox" id="allDay" name="allDay">
+      <input type="checkbox" id="allDay" name="allDay"` + checkedAttr(allDay) + `>
       <label for="allDay">All-day event</label>
     </div>
     <div class="form-row">
       <div class="form-group">
         <label for="startDate">Start *</label>
-        <input type="datetime-local" id="startDate" name="startDate" value="` + defaultStart + `" required>
+        <input type="datetime-local" id="startDate" name="startDate" value="` + html.EscapeString(startVal) + `" required>
       </div>
       <div class="form-group">
         <label for="endDate">End *</label>
-        <input type="datetime-local" id="endDate" name="endDate" value="` + defaultEnd + `" required>
+        <input type="datetime-local" id="endDate" name="endDate" value="` + html.EscapeString(endVal) + `" required>
       </div>
     </div>
   </div>
 
-  <div class="form-section">
-    <div class="recurrence-toggle" onclick="toggleRecurrence()">
-      <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()">
-      <label for="recurrenceEnabled">Add Recurrence</label>
-    </div>
-    <div id="recurrenceContent" class="recurrence-content">
-      <div class="form-row">
-        <div class="form-group">
-          <label for="frequency">Frequency</label>
-          <select id="frequency" name="frequency">
-            <option value="DAILY">Daily</option>
-            <option value="WEEKLY">Weekly</option>
-            <option value="MONTHLY">Monthly</option>
-            <option value="YEARLY">Yearly</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="interval">Interval</label>
-          <input type="number" id="interval" name="interval" value="1" min="1">
-          <div class="help-text">Repeat every N days/weeks/months</div>
-        </div>
-      </div>
-      <div class="form-group">
-        <label for="count">Count</label>
-        <input type="number" id="count" name="count" value="3" min="1">
-        <div class="help-text">Number of occurrences</div>
-      </div>
-      <div class="form-group">
-        <label for="byDay">By Day</label>
-        <input type="text" id="byDay" name="byDay" value="MO,TU,WE,TH,FR,SA,SU" placeholder="MO,TU,WE,TH,FR">
-        <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA</div>
-      </div>
-    </div>
-  </div>
-
+` + recurrenceSection(rec, st.recurrenceIsOwn) + `
   <div class="btn-group">
     <button type="submit" class="btn btn-primary" id="submitBtn">Create / Update Event</button>
     <button type="button" class="btn btn-danger" id="deleteBtn" onclick="handleDelete()">Delete Event</button>
@@ -505,13 +503,227 @@ func (s *server) eventEdit(w http.ResponseWriter, r *http.Request) {
 	renderPage(w, "Event Edit", "event-edit", body, true)
 }
 
+// ── Loading an event into the edit page ──────────────────────────────────────
+
+// editState is what the edit page shows besides its defaults. event is the
+// event being edited (nil when none was asked for or it cannot be read).
+// recurrence is the rule to show: the event's own for a series master
+// (recurrenceIsOwn, so the form sends it back), else the rule of the
+// occurrence's series, shown unticked. recurringEventID is the series id the
+// form's Recurring Event ID field starts with.
+type editState struct {
+	event            *mobiscroll.CalendarEvent
+	recurrence       *mobiscroll.EventRecurrence
+	recurrenceIsOwn  bool
+	recurringEventID string
+}
+
+// loadEventForEdit reads the event being edited and the rule of its series. It
+// reads by id with single events false first (series masters and single
+// events), then as an occurrence. Anything that cannot be read leaves the old
+// defaults: no error is shown.
+func loadEventForEdit(ctx context.Context, c *mobiscroll.Client, provider, calendarID, eventID, recurringEventID, occurrenceStart string) editState {
+	st := editState{recurringEventID: recurringEventID}
+	st.event = findEvent(ctx, c, provider, calendarID, eventID, false, nil, nil)
+	if st.event == nil {
+		st.event = findOccurrence(ctx, c, provider, calendarID, eventID, occurrenceStart)
+	}
+	if st.event != nil && st.event.Recurrence != nil {
+		st.recurrence, st.recurrenceIsOwn = st.event.Recurrence, true
+		return st
+	}
+	if st.recurringEventID == "" && st.event != nil {
+		st.recurringEventID = st.event.RecurringEventID
+	}
+	if series := findEvent(ctx, c, provider, calendarID, st.recurringEventID, false, nil, nil); series != nil {
+		st.recurrence = series.Recurrence
+	}
+	return st
+}
+
+// findOccurrence reads an occurrence. Single events false returns series
+// masters and single events only, so this uses single events true, inside a
+// day either side of the start the events list passed (else the API's default
+// window).
+func findOccurrence(ctx context.Context, c *mobiscroll.Client, provider, calendarID, eventID, occurrenceStart string) *mobiscroll.CalendarEvent {
+	var from, to *time.Time
+	if t, err := time.Parse(time.RFC3339, occurrenceStart); err == nil {
+		f, u := t.Add(-24*time.Hour).UTC(), t.Add(24*time.Hour).UTC()
+		from, to = &f, &u
+	}
+	return findEvent(ctx, c, provider, calendarID, eventID, true, from, to)
+}
+
+// findEvent returns one event by id, or nil when it is missing or cannot be read.
+func findEvent(ctx context.Context, c *mobiscroll.Client, provider, calendarID, eventID string, singleEvents bool, start, end *time.Time) *mobiscroll.CalendarEvent {
+	if provider == "" || calendarID == "" || eventID == "" {
+		return nil
+	}
+	resp, err := c.Events().List(ctx, &mobiscroll.EventListParams{
+		EventIDs:     map[mobiscroll.Provider]map[string][]string{mobiscroll.Provider(provider): {calendarID: {eventID}}},
+		SingleEvents: &singleEvents,
+		Start:        start,
+		End:          end,
+	})
+	if err != nil {
+		return nil
+	}
+	for i := range resp.Events {
+		if resp.Events[i].ID == eventID {
+			return &resp.Events[i]
+		}
+	}
+	return nil
+}
+
+// editTime is a datetime-local value in UTC (the form sends it back with a
+// "Z"), or the fallback when there is no time.
+func editTime(t *time.Time, fallback time.Time) string {
+	if t == nil {
+		return fallback.Format("2006-01-02T15:04")
+	}
+	return t.UTC().Format("2006-01-02T15:04")
+}
+
+func joinInts(v []int) string {
+	parts := make([]string, len(v))
+	for i, n := range v {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
+}
+
+func selectedAttr(b bool) string {
+	if b {
+		return " selected"
+	}
+	return ""
+}
+
+// recurrenceSection renders the recurrence part of the edit form. rec is nil
+// for a new event (the form's defaults). own ticks the box and opens the
+// section: only when the rule belongs to the event being edited.
+func recurrenceSection(rec *mobiscroll.EventRecurrence, own bool) string {
+	frequency, interval, count, until := "", "1", "3", ""
+	byDay, byMonthDay, byMonth, bySetPos, weekStart := "MO,TU,WE,TH,FR,SA,SU", "", "", "", ""
+	if rec != nil {
+		frequency, until, weekStart = rec.Frequency, rec.Until, rec.WeekStart
+		interval, count = "1", ""
+		if rec.Interval != nil {
+			interval = strconv.Itoa(*rec.Interval)
+		}
+		if rec.Count != nil {
+			count = strconv.Itoa(*rec.Count)
+		}
+		byDay, byMonthDay, byMonth, bySetPos = strings.Join(rec.ByDay, ","), joinInts(rec.ByMonthDay), joinInts(rec.ByMonth), joinInts(rec.BySetPos)
+	}
+	esc := html.EscapeString
+
+	var sb strings.Builder
+	label, show := "Add Recurrence", ""
+	if rec != nil {
+		label = "Recurrence (loaded from the series)"
+	}
+	if own {
+		label, show = "Recurrence", " show"
+	}
+	sb.WriteString(`  <div class="form-section">
+    <div class="recurrence-toggle" onclick="toggleRecurrence()">
+      <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()"` + checkedAttr(own) + `>
+      <label for="recurrenceEnabled">` + label + `</label>
+    </div>
+`)
+	if rec != nil && !own {
+		sb.WriteString(`    <div class="help-text">The rule of this occurrence's series. Tick the box to send it, with the mode "This and following" or "All events in series".</div>
+`)
+	}
+	if rec != nil && rec.Lossy {
+		sb.WriteString(`    <div class="help-text">This rule has parts Connect cannot describe; sending it back is refused. Change it before saving.</div>
+`)
+	}
+	sb.WriteString(`    <div id="recurrenceContent" class="recurrence-content` + show + `">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="frequency">Frequency</label>
+          <select id="frequency" name="frequency">
+`)
+	for _, f := range [][2]string{{"DAILY", "Daily"}, {"WEEKLY", "Weekly"}, {"MONTHLY", "Monthly"}, {"YEARLY", "Yearly"}} {
+		sb.WriteString(`            <option value="` + f[0] + `"` + selectedAttr(frequency == f[0]) + `>` + f[1] + `</option>
+`)
+	}
+	sb.WriteString(`          </select>
+        </div>
+        <div class="form-group">
+          <label for="interval">Interval</label>
+          <input type="number" id="interval" name="interval" value="` + esc(interval) + `" min="1">
+          <div class="help-text">Repeat every N days/weeks/months</div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="count">Count</label>
+          <input type="number" id="count" name="count" value="` + esc(count) + `" min="1">
+          <div class="help-text">Number of occurrences (ignored when Until is set)</div>
+        </div>
+        <div class="form-group">
+          <label for="until">Until</label>
+          <input type="text" id="until" name="until" value="` + esc(until) + `" placeholder="20271231T235959Z">
+          <div class="help-text">Last possible start: YYYYMMDDTHHMMSSZ (UTC) or YYYYMMDD</div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="byDay">By Day</label>
+        <input type="text" id="byDay" name="byDay" value="` + esc(byDay) + `" placeholder="MO,TU,WE,TH,FR">
+        <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA; monthly or yearly can take an ordinal, e.g. 2TU or -1FR</div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="byMonthDay">By Month Day</label>
+          <input type="text" id="byMonthDay" name="byMonthDay" value="` + esc(byMonthDay) + `" placeholder="15">
+          <div class="help-text">Comma-separated days of the month, e.g. 1,15 or -1 for the last</div>
+        </div>
+        <div class="form-group">
+          <label for="byMonth">By Month</label>
+          <input type="text" id="byMonth" name="byMonth" value="` + esc(byMonth) + `" placeholder="3">
+          <div class="help-text">Comma-separated months, 1-12</div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="bySetPos">By Set Position</label>
+          <input type="text" id="bySetPos" name="bySetPos" value="` + esc(bySetPos) + `" placeholder="-1">
+          <div class="help-text">Comma-separated positions within each period, e.g. -1 for the last</div>
+        </div>
+        <div class="form-group">
+          <label for="weekStart">Week Start</label>
+          <select id="weekStart" name="weekStart">
+            <option value="">Default (Monday)</option>
+`)
+	for _, d := range [][2]string{{"MO", "Monday"}, {"TU", "Tuesday"}, {"WE", "Wednesday"}, {"TH", "Thursday"}, {"FR", "Friday"}, {"SA", "Saturday"}, {"SU", "Sunday"}} {
+		sb.WriteString(`            <option value="` + d[0] + `"` + selectedAttr(weekStart == d[0]) + `>` + d[1] + `</option>
+`)
+	}
+	sb.WriteString(`          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+`)
+	return sb.String()
+}
+
 // ── API: events CRUD (JSON) ──────────────────────────────────────────────────
 
 type recurrenceBody struct {
-	Frequency string   `json:"frequency"`
-	Interval  *int     `json:"interval"`
-	Count     *int     `json:"count"`
-	ByDay     []string `json:"byDay"`
+	Frequency  string   `json:"frequency"`
+	Interval   *int     `json:"interval"`
+	Count      *int     `json:"count"`
+	Until      string   `json:"until"`
+	ByDay      []string `json:"byDay"`
+	ByMonthDay []int    `json:"byMonthDay"`
+	ByMonth    []int    `json:"byMonth"`
+	BySetPos   []int    `json:"bySetPos"`
+	WeekStart  string   `json:"weekStart"`
 }
 
 type eventBody struct {
@@ -600,7 +812,7 @@ func (s *server) apiEvents(w http.ResponseWriter, r *http.Request) {
 			DeleteMode:       body.DeleteMode,
 		})
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeSDKError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"success": true})
@@ -615,19 +827,66 @@ func toRecurrence(r *recurrenceBody) *mobiscroll.RecurrenceRule {
 		return nil
 	}
 	return &mobiscroll.RecurrenceRule{
-		Frequency: r.Frequency,
-		Interval:  r.Interval,
-		Count:     r.Count,
-		ByDay:     r.ByDay,
+		Frequency:  r.Frequency,
+		Interval:   r.Interval,
+		Count:      r.Count,
+		Until:      r.Until,
+		ByDay:      r.ByDay,
+		ByMonthDay: r.ByMonthDay,
+		ByMonth:    r.ByMonth,
+		BySetPos:   r.BySetPos,
+		WeekStart:  r.WeekStart,
 	}
 }
 
 func respondMutation(w http.ResponseWriter, ev *mobiscroll.CalendarEvent, err error) {
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeSDKError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, ev)
+}
+
+// sdkErrorStatus is the HTTP status to answer an SDK error with, so the
+// browser sees what the API said (a refused rule is a 400, an expired token a
+// 401, a provider outage a 502). Anything that is not an SDK error is a 500.
+func sdkErrorStatus(err error) int {
+	var (
+		validation *mobiscroll.ValidationError
+		permission *mobiscroll.CalendarPermissionError
+		auth       *mobiscroll.AuthenticationError
+		notFound   *mobiscroll.NotFoundError
+		rateLimit  *mobiscroll.RateLimitError
+		server     *mobiscroll.ServerError
+		network    *mobiscroll.NetworkError
+	)
+	switch {
+	case errors.As(err, &validation):
+		return http.StatusBadRequest
+	case errors.As(err, &permission): // before auth: it unwraps to an *AuthenticationError
+		return http.StatusForbidden
+	case errors.As(err, &auth):
+		return http.StatusUnauthorized
+	case errors.As(err, &notFound):
+		return http.StatusNotFound
+	case errors.As(err, &rateLimit):
+		return http.StatusTooManyRequests
+	case errors.As(err, &server), errors.As(err, &network):
+		return http.StatusBadGateway
+	}
+	return http.StatusInternalServerError
+}
+
+// writeSDKError answers with the status of sdkErrorStatus and the SDK's
+// message; a validation error also carries the API's reason
+// ("recurrence_invalid", "recurrence_unsupported") when it has one.
+func writeSDKError(w http.ResponseWriter, err error) {
+	body := map[string]string{"error": err.Error()}
+	var validation *mobiscroll.ValidationError
+	if errors.As(err, &validation) && validation.Reason != "" {
+		body["reason"] = validation.Reason
+	}
+	writeJSON(w, sdkErrorStatus(err), body)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────

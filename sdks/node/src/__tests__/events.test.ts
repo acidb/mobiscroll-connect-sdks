@@ -322,6 +322,149 @@ describe('Events Resource', () => {
     });
   });
 
+  describe('update with null (IMP-13)', () => {
+    it('accepts null for every removable field and sends it as it is', async () => {
+      mockApiClient.put.mockResolvedValue({ data: {}, status: 200, headers: {} });
+      const data: UpdateEventData = {
+        provider: ProviderEnum.CalDav,
+        calendarId: 'cal1',
+        eventId: 'event-id',
+        title: null,
+        description: null,
+        location: null,
+        attendees: null,
+        custom: null,
+        availability: null,
+        privacy: null,
+        status: null,
+        conference: null,
+      };
+
+      await events.update(data);
+
+      const sent = mockApiClient.put.mock.calls[0][1];
+      expect(JSON.parse(JSON.stringify(sent))).toEqual({
+        provider: 'caldav',
+        calendarId: 'cal1',
+        eventId: 'event-id',
+        title: null,
+        description: null,
+        location: null,
+        attendees: null,
+        custom: null,
+        availability: null,
+        privacy: null,
+        status: null,
+        conference: null,
+      });
+    });
+
+    it('still accepts values, and leaves a field out of the body when it is omitted', async () => {
+      mockApiClient.put.mockResolvedValue({ data: {}, status: 200, headers: {} });
+      await events.update({ provider: ProviderEnum.Google, calendarId: 'cal1', eventId: 'e', title: 'T', attendees: ['a@x.com'] });
+      expect(JSON.parse(JSON.stringify(mockApiClient.put.mock.calls[0][1]))).toEqual({
+        provider: 'google',
+        calendarId: 'cal1',
+        eventId: 'e',
+        title: 'T',
+        attendees: ['a@x.com'],
+      });
+    });
+
+    it('does not accept null for the fields that cannot be removed', () => {
+      // @ts-expect-error start cannot be removed
+      const noStart: UpdateEventData = { calendarId: 'c', eventId: 'e', start: null };
+      // @ts-expect-error allDay cannot be removed
+      const noAllDay: UpdateEventData = { calendarId: 'c', eventId: 'e', allDay: null };
+      expect([noStart, noAllDay]).toHaveLength(2);
+    });
+  });
+
+  describe('recurrence', () => {
+    const master: CalendarEvent = {
+      id: 'series1',
+      title: 'Standup',
+      start: '2027-03-16T08:00:00Z',
+      end: '2027-03-16T08:15:00Z',
+      allDay: false,
+      provider: ProviderEnum.Microsoft,
+      calendarId: 'cal1',
+      recurrence: {
+        frequency: 'MONTHLY',
+        interval: 1,
+        byDay: ['TU'],
+        bySetPos: [-1],
+        weekStart: 'MO',
+        exceptions: ['20270427T080000Z'],
+        lossy: false,
+      },
+      original: {},
+    };
+
+    it('sends weekStart, bySetPos and an ordinal byDay on create', async () => {
+      const data: CreateEventData = {
+        provider: ProviderEnum.Google,
+        calendarId: 'cal1',
+        title: 'Review',
+        start: '2027-03-09T10:00:00Z',
+        end: '2027-03-09T11:00:00Z',
+        recurrence: { frequency: 'MONTHLY', byDay: ['2TU'], weekStart: 'SU', count: 6 },
+      };
+      mockApiClient.post.mockResolvedValue({ data: master, status: 201, headers: {} });
+
+      await events.create(data);
+      await events.create({
+        ...data,
+        recurrence: { frequency: 'MONTHLY', byDay: ['MO', 'TU', 'WE', 'TH', 'FR'], bySetPos: [-1] },
+      });
+
+      expect(mockApiClient.post.mock.calls[0][1]).toEqual(data);
+      expect((mockApiClient.post.mock.calls[1][1] as CreateEventData).recurrence).toEqual({
+        frequency: 'MONTHLY',
+        byDay: ['MO', 'TU', 'WE', 'TH', 'FR'],
+        bySetPos: [-1],
+      });
+    });
+
+    it('returns the recurrence of a series master with exceptions and lossy', async () => {
+      mockApiClient.get.mockResolvedValue({ data: { events: [master] }, status: 200, headers: {} });
+
+      const result = await events.list({ singleEvents: false });
+
+      expect(result.events[0].recurrence).toEqual(master.recurrence);
+    });
+
+
+    it('accepts a returned recurrence back on update', async () => {
+      mockApiClient.put.mockResolvedValue({ data: master, status: 200, headers: {} });
+      const data: UpdateEventData = {
+        calendarId: 'cal1',
+        eventId: 'series1',
+        recurrence: master.recurrence,
+      };
+
+      await events.update(data);
+
+      expect(mockApiClient.put).toHaveBeenCalledWith('/event', data);
+    });
+
+    it("returns the new series of an updateMode 'following' split", async () => {
+      const newSeries = { ...master, id: 'series2', title: 'Standup (new)' };
+      mockApiClient.put.mockResolvedValue({ data: newSeries, status: 200, headers: {} });
+
+      const result = await events.update({
+        provider: ProviderEnum.Microsoft,
+        calendarId: 'cal1',
+        eventId: 'occurrence3',
+        recurringEventId: 'series1',
+        updateMode: 'following',
+        title: 'Standup (new)',
+      });
+
+      expect(result.id).toBe('series2');
+    });
+  });
+
   describe('delete', () => {
     it('should call client.delete with correct id', async () => {
       mockApiClient.delete.mockResolvedValue({

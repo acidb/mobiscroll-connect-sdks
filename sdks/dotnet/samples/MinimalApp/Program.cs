@@ -21,7 +21,7 @@ var app = builder.Build();
 app.UseStaticFiles();
 
 // ── Shared JSON options ─────────────────────────────────────────────────────
-var jsonOpts = new JsonSerializerOptions { WriteIndented = true };
+var jsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
 
 // ── Token helpers (httpOnly cookies) ───────────────────────────────────────
 static TokenResponse? ReadTokens(HttpContext ctx)
@@ -57,6 +57,74 @@ static MobiscrollConnectClient Bind(MobiscrollConnectClient client, TokenRespons
 
 // ── Shared HTML shell ───────────────────────────────────────────────────────
 static string H(string? s) => System.Net.WebUtility.HtmlEncode(s ?? string.Empty);
+
+// ── SDK errors keep their meaning ───────────────────────────────────────────
+// The HTTP status to answer an SDK error with, so the browser sees what the API said
+// (a refused rule is a 400, an expired token a 401, a provider outage a 502). The SDK's own
+// argument errors (ArgumentException, ArgumentNullException) are 400. CalendarPermissionException
+// derives from AuthenticationException, so it has to come first.
+static IResult SdkError(Exception ex)
+{
+    var status = ex switch
+    {
+        ArgumentException => StatusCodes.Status400BadRequest,
+        ValidationException => StatusCodes.Status400BadRequest,
+        CalendarPermissionException => StatusCodes.Status403Forbidden,
+        AuthenticationException => StatusCodes.Status401Unauthorized,
+        NotFoundException => StatusCodes.Status404NotFound,
+        RateLimitException => StatusCodes.Status429TooManyRequests,
+        ServerException or NetworkException => StatusCodes.Status502BadGateway,
+        _ => StatusCodes.Status500InternalServerError,
+    };
+    return ex is ValidationException { Reason: { } reason }
+        ? Results.Json(new { error = ex.Message, reason }, statusCode: status)
+        : Results.Json(new { error = ex.Message }, statusCode: status);
+}
+
+// ── Reading the event being edited ──────────────────────────────────────────
+// One event by id; null when it is missing or cannot be read. With singleEvents false the API
+// returns series masters and single events only, so an occurrence is read with singleEvents true,
+// inside a window (the API's default window when none is given).
+static async Task<CalendarEvent?> FindEvent(
+    MobiscrollConnectClient client, string? provider, string? calendarId, string? eventId,
+    bool singleEvents, DateTime? start = null, DateTime? end = null)
+{
+    if (string.IsNullOrEmpty(provider) || string.IsNullOrEmpty(calendarId) || string.IsNullOrEmpty(eventId))
+        return null;
+    try
+    {
+        var wire = ProviderExtensions.FromWireString(provider).ToWireString();
+        var result = await client.Events.ListAsync(new EventListParams
+        {
+            EventIds = new() { [wire] = new() { [calendarId] = new() { eventId } } },
+            SingleEvents = singleEvents,
+            Start = start,
+            End = end,
+        });
+        return result.Events.FirstOrDefault(e => e.Id == eventId);
+    }
+    catch (Exception ex) when (ex is MobiscrollConnectException or ArgumentException)
+    {
+        return null;
+    }
+}
+
+// An occurrence, read inside a day around the start the events list passed (else the API's default window).
+static Task<CalendarEvent?> FindOccurrence(
+    MobiscrollConnectClient client, string? provider, string? calendarId, string? eventId, string? occurrenceStart)
+{
+    if (DateTime.TryParse(occurrenceStart, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var around))
+        return FindEvent(client, provider, calendarId, eventId, true, around.AddDays(-1), around.AddDays(1));
+    return FindEvent(client, provider, calendarId, eventId, true);
+}
+
+// A datetime-local value in UTC (the form sends it back with a Z).
+static string EditTime(DateTime value)
+{
+    var utc = value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
+    return utc.ToString("yyyy-MM-ddTHH:mm", System.Globalization.CultureInfo.InvariantCulture);
+}
 
 static string Layout(string title, string activePage, string body, bool loggedIn = false) => $"""
     <!doctype html>
@@ -224,7 +292,7 @@ app.MapGet("/events", async (
               </td>
               <td>{e.Start:yyyy-MM-dd HH:mm}<br><span class="event-meta">→ {e.End:HH:mm}</span></td>
               <td>{(e.AllDay ? "<span style='color:#6b7280;font-size:.8rem'>all day</span>" : "")}</td>
-              <td><a href="/event-edit?eventId={Uri.EscapeDataString(e.Id)}&calendarId={Uri.EscapeDataString(e.CalendarId)}&provider={e.Provider.ToWireString()}">edit</a></td>
+              <td><a href="/event-edit?eventId={Uri.EscapeDataString(e.Id)}&calendarId={Uri.EscapeDataString(e.CalendarId)}&provider={e.Provider.ToWireString()}{(e.RecurringEventId is { Length: > 0 } rid ? $"&recurringEventId={Uri.EscapeDataString(rid)}&start={Uri.EscapeDataString(EditTime(e.Start) + ":00Z")}" : "")}">edit</a></td>
             </tr>
             """))
         : "<tr><td colspan='5' style='text-align:center;color:#6b7280;padding:2rem'>No events found for this range.</td></tr>";
@@ -298,7 +366,7 @@ app.MapGet("/events", async (
 app.MapGet("/event-edit", async (
     HttpContext ctx,
     MobiscrollConnectClient client,
-    string? eventId, string? calendarId, string? provider) =>
+    string? eventId, string? calendarId, string? provider, string? recurringEventId, string? start) =>
 {
     var tokens = ReadTokens(ctx);
     if (tokens is null) return Results.Redirect("/");
@@ -308,9 +376,32 @@ app.MapGet("/event-edit", async (
     try { calendars = await client.Calendars.ListAsync(); }
     catch { /* show empty dropdown */ }
 
+    // The event being edited, and the rule of its series: the event's own when it is a series master,
+    // else its series' (by recurringEventId). The form sends the rule back only when it is the event's own;
+    // for an occurrence the box is shown unticked.
+    var evt = await FindEvent(client, provider, calendarId, eventId, false)
+        ?? await FindOccurrence(client, provider, calendarId, eventId, start);
+    var rec = evt?.Recurrence;
+    var recurrenceIsOwn = rec is not null;
+    var seriesId = recurringEventId ?? "";
+    if (!recurrenceIsOwn)
+    {
+        if (seriesId.Length == 0 && evt?.RecurringEventId is { Length: > 0 } rid) seriesId = rid;
+        rec = (await FindEvent(client, provider, calendarId, seriesId, false))?.Recurrence;
+    }
+
     var now = DateTime.UtcNow;
     var defaultStart = now.ToString("yyyy-MM-ddTHH:mm");
     var defaultEnd = now.AddHours(1).ToString("yyyy-MM-ddTHH:mm");
+    var startValue = evt is not null ? EditTime(evt.Start) : defaultStart;
+    var endValue = evt is not null ? EditTime(evt.End) : defaultEnd;
+    var titleValue = evt is not null ? evt.Title : "Weekly Team Meeting";
+    var descriptionValue = evt is not null ? evt.Description : "Discuss project updates and blockers.";
+    var attendeesValue = string.Join("\n", (evt?.Attendees ?? new List<EventAttendee>())
+        .Select(a => a.Email).Where(e => !string.IsNullOrEmpty(e)));
+    var recurrenceLabel = recurrenceIsOwn ? "Recurrence" : rec is not null ? "Recurrence (loaded from the series)" : "Add Recurrence";
+    static string Join<T>(IEnumerable<T>? items) => string.Join(",", items ?? Array.Empty<T>());
+    static string Sel(string? actual, string option) => actual == option ? "selected" : "";
 
     // Calendar options for the initial server-rendered dropdown (filtered by provider if supplied)
     var calOptions = string.Join("", calendars
@@ -357,7 +448,7 @@ app.MapGet("/event-edit", async (
             </div>
             <div class="form-group">
               <label for="recurringEventId">Recurring Event ID</label>
-              <input type="text" id="recurringEventId" name="recurringEventId" placeholder="Only for recurring event instances">
+              <input type="text" id="recurringEventId" name="recurringEventId" value="{H(seriesId)}" placeholder="Only for recurring event instances">
               <div class="help-text">Only needed when editing a specific instance of a recurring event</div>
             </div>
             <div class="form-group">
@@ -373,19 +464,19 @@ app.MapGet("/event-edit", async (
             <h3 class="section-title">Event Details</h3>
             <div class="form-group">
               <label for="title">Title *</label>
-              <input type="text" id="title" name="title" value="Weekly Team Meeting" required>
+              <input type="text" id="title" name="title" value="{H(titleValue)}" required>
             </div>
             <div class="form-group">
               <label for="description">Description</label>
-              <textarea id="description" name="description">Discuss project updates and blockers.</textarea>
+              <textarea id="description" name="description">{H(descriptionValue)}</textarea>
             </div>
             <div class="form-group">
               <label for="location">Location</label>
-              <input type="text" id="location" name="location" placeholder="Conference Room A">
+              <input type="text" id="location" name="location" value="{H(evt?.Location)}" placeholder="Conference Room A">
             </div>
             <div class="form-group">
               <label for="attendees">Attendees</label>
-              <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com"></textarea>
+              <textarea id="attendees" name="attendees" placeholder="email1@example.com&#10;email2@example.com">{H(attendeesValue)}</textarea>
               <div class="help-text">One email address per line</div>
             </div>
           </div>
@@ -393,52 +484,93 @@ app.MapGet("/event-edit", async (
           <div class="form-section">
             <h3 class="section-title">Date &amp; Time</h3>
             <div class="checkbox-group" style="margin-bottom:.9rem">
-              <input type="checkbox" id="allDay" name="allDay">
+              <input type="checkbox" id="allDay" name="allDay" {(evt?.AllDay == true ? "checked" : "")}>
               <label for="allDay">All-day event</label>
             </div>
             <div class="form-row">
               <div class="form-group">
                 <label for="startDate">Start *</label>
-                <input type="datetime-local" id="startDate" name="startDate" value="{defaultStart}" required>
+                <input type="datetime-local" id="startDate" name="startDate" value="{startValue}" required>
               </div>
               <div class="form-group">
                 <label for="endDate">End *</label>
-                <input type="datetime-local" id="endDate" name="endDate" value="{defaultEnd}" required>
+                <input type="datetime-local" id="endDate" name="endDate" value="{endValue}" required>
               </div>
             </div>
           </div>
 
           <div class="form-section">
             <div class="recurrence-toggle" onclick="toggleRecurrence()">
-              <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()">
-              <label for="recurrenceEnabled">Add Recurrence</label>
+              <input type="checkbox" id="recurrenceEnabled" name="recurrenceEnabled" onclick="event.stopPropagation();toggleRecurrence()" {(recurrenceIsOwn ? "checked" : "")}>
+              <label for="recurrenceEnabled">{recurrenceLabel}</label>
             </div>
-            <div id="recurrenceContent" class="recurrence-content">
+            {(rec is not null && !recurrenceIsOwn ? """<div class="help-text">The rule of this occurrence's series. Tick the box to send it, with the mode "This and following" or "All events in series".</div>""" : "")}
+            {(rec is { Lossy: true } ? """<div class="help-text">This rule has parts Connect cannot describe; sending it back is refused. Change it before saving.</div>""" : "")}
+            <div id="recurrenceContent" class="recurrence-content{(recurrenceIsOwn ? " show" : "")}">
               <div class="form-row">
                 <div class="form-group">
                   <label for="frequency">Frequency</label>
                   <select id="frequency" name="frequency">
-                    <option value="DAILY">Daily</option>
-                    <option value="WEEKLY">Weekly</option>
-                    <option value="MONTHLY">Monthly</option>
-                    <option value="YEARLY">Yearly</option>
+                    <option value="DAILY" {Sel(rec?.Frequency, "DAILY")}>Daily</option>
+                    <option value="WEEKLY" {Sel(rec?.Frequency, "WEEKLY")}>Weekly</option>
+                    <option value="MONTHLY" {Sel(rec?.Frequency, "MONTHLY")}>Monthly</option>
+                    <option value="YEARLY" {Sel(rec?.Frequency, "YEARLY")}>Yearly</option>
                   </select>
                 </div>
                 <div class="form-group">
                   <label for="interval">Interval</label>
-                  <input type="number" id="interval" name="interval" value="1" min="1">
+                  <input type="number" id="interval" name="interval" value="{rec?.Interval ?? 1}" min="1">
                   <div class="help-text">Repeat every N days/weeks/months</div>
                 </div>
               </div>
-              <div class="form-group">
-                <label for="count">Count</label>
-                <input type="number" id="count" name="count" value="3" min="1">
-                <div class="help-text">Number of occurrences</div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="count">Count</label>
+                  <input type="number" id="count" name="count" value="{(rec is not null ? rec.Count?.ToString(System.Globalization.CultureInfo.InvariantCulture) : "3")}" min="1">
+                  <div class="help-text">Number of occurrences (ignored when Until is set)</div>
+                </div>
+                <div class="form-group">
+                  <label for="until">Until</label>
+                  <input type="text" id="until" name="until" value="{H(rec?.Until)}" placeholder="20271231T235959Z">
+                  <div class="help-text">Last possible start: YYYYMMDDTHHMMSSZ (UTC) or YYYYMMDD</div>
+                </div>
               </div>
               <div class="form-group">
                 <label for="byDay">By Day</label>
-                <input type="text" id="byDay" name="byDay" value="MO,TU,WE,TH,FR,SA,SU" placeholder="MO,TU,WE,TH,FR">
-                <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA</div>
+                <input type="text" id="byDay" name="byDay" value="{H(rec is not null ? Join(rec.ByDay) : "MO,TU,WE,TH,FR,SA,SU")}" placeholder="MO,TU,WE,TH,FR">
+                <div class="help-text">Comma-separated: SU,MO,TU,WE,TH,FR,SA; monthly or yearly can take an ordinal, e.g. 2TU or -1FR</div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="byMonthDay">By Month Day</label>
+                  <input type="text" id="byMonthDay" name="byMonthDay" value="{H(Join(rec?.ByMonthDay))}" placeholder="15">
+                  <div class="help-text">Comma-separated days of the month, e.g. 1,15 or -1 for the last</div>
+                </div>
+                <div class="form-group">
+                  <label for="byMonth">By Month</label>
+                  <input type="text" id="byMonth" name="byMonth" value="{H(Join(rec?.ByMonth))}" placeholder="3">
+                  <div class="help-text">Comma-separated months, 1-12</div>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="bySetPos">By Set Position</label>
+                  <input type="text" id="bySetPos" name="bySetPos" value="{H(Join(rec?.BySetPos))}" placeholder="-1">
+                  <div class="help-text">Comma-separated positions within each period, e.g. -1 for the last</div>
+                </div>
+                <div class="form-group">
+                  <label for="weekStart">Week Start</label>
+                  <select id="weekStart" name="weekStart">
+                    <option value="">Default (Monday)</option>
+                    <option value="MO" {Sel(rec?.WeekStart, "MO")}>Monday</option>
+                    <option value="TU" {Sel(rec?.WeekStart, "TU")}>Tuesday</option>
+                    <option value="WE" {Sel(rec?.WeekStart, "WE")}>Wednesday</option>
+                    <option value="TH" {Sel(rec?.WeekStart, "TH")}>Thursday</option>
+                    <option value="FR" {Sel(rec?.WeekStart, "FR")}>Friday</option>
+                    <option value="SA" {Sel(rec?.WeekStart, "SA")}>Saturday</option>
+                    <option value="SU" {Sel(rec?.WeekStart, "SU")}>Sunday</option>
+                  </select>
+                </div>
               </div>
             </div>
           </div>
@@ -474,7 +606,7 @@ app.MapPost("/api/events", async (HttpContext ctx, MobiscrollConnectClient clien
         var evt = await client.Events.CreateAsync(body);
         return Results.Json(evt);
     }
-    catch (MobiscrollConnectException ex) { return Results.Json(new { error = ex.Message }, statusCode: 400); }
+    catch (Exception ex) when (ex is MobiscrollConnectException or ArgumentException) { return SdkError(ex); }
     catch (Exception ex) { return Results.Json(new { error = ex.Message }, statusCode: 500); }
 });
 
@@ -494,7 +626,7 @@ app.MapMethods("/api/events", new[] { "PUT" }, async (HttpContext ctx, Mobiscrol
         var evt = await client.Events.UpdateAsync(body);
         return Results.Json(evt);
     }
-    catch (MobiscrollConnectException ex) { return Results.Json(new { error = ex.Message }, statusCode: 400); }
+    catch (Exception ex) when (ex is MobiscrollConnectException or ArgumentException) { return SdkError(ex); }
     catch (Exception ex) { return Results.Json(new { error = ex.Message }, statusCode: 500); }
 });
 
@@ -514,7 +646,7 @@ app.MapDelete("/api/events", async (HttpContext ctx, MobiscrollConnectClient cli
         await client.Events.DeleteAsync(body);
         return Results.Json(new { success = true });
     }
-    catch (MobiscrollConnectException ex) { return Results.Json(new { error = ex.Message }, statusCode: 400); }
+    catch (Exception ex) when (ex is MobiscrollConnectException or ArgumentException) { return SdkError(ex); }
     catch (Exception ex) { return Results.Json(new { error = ex.Message }, statusCode: 500); }
 });
 

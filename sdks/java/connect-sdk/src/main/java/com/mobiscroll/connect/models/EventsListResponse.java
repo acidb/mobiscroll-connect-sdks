@@ -34,10 +34,11 @@ public final class EventsListResponse {
     public Integer getPageSize() { return pageSize; }
     public String getNextPageToken() { return nextPageToken; }
     /**
-     * Messages keyed by provider name (the lowercase wire value, e.g. {@code "google"}), present when
-     * a provider could not be read, and, with {@code eventIds}, when no connected account can read a
-     * calendar (that calendar's ids are then left out of {@link #getEvents()}). {@code null} when the
-     * response has none.
+     * One message per provider queried for the page, keyed by provider name (the lowercase wire value,
+     * e.g. {@code "google"}): whether it returned events, or its error. With {@code eventIds}, a calendar
+     * no connected account can read is its provider's error (that calendar's ids are then left out of
+     * {@link #getEvents()}). Connect sends it in every response from 1.8.0 on; {@code null} when absent
+     * (an older server).
      */
     public Map<String, String> getInfo() { return info; }
 }

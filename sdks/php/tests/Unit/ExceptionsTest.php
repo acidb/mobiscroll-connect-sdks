@@ -74,6 +74,17 @@ class ExceptionsTest extends TestCase
         $this->assertSame('Validation failed', $e->getMessage());
     }
 
+    public function testValidationErrorReason(): void
+    {
+        $e = new ValidationError('bad rule', [], 'recurrence_unsupported');
+
+        $this->assertSame('recurrence_unsupported', $e->getReason());
+        $this->assertSame('VALIDATION_ERROR', $e->getCodeString());
+        $this->assertSame(400, $e->getCode());
+        $this->assertNull((new ValidationError('bad'))->getReason());
+        $this->assertNull((new ValidationError('bad', ['f' => ['x']]))->getReason());
+    }
+
     public function testNotFoundError(): void
     {
         $e = new NotFoundError('Calendar not found');

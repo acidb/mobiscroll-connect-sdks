@@ -377,7 +377,11 @@ class ApiClient
                 : new AuthenticationError($message),
             401 => new AuthenticationError($message),
             404 => new NotFoundError($message),
-            400, 422 => new ValidationError($message, $data['details'] ?? []),
+            400, 422 => new ValidationError(
+                $message,
+                $data['details'] ?? [],
+                is_string($data['code'] ?? null) ? $data['code'] : null
+            ),
             429 => new RateLimitError(
                 $message,
                 isset($response->getHeader('retry-after')[0])
